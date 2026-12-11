@@ -10,25 +10,31 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Columns3,
+  CopyCheck,
   Crop,
   Crosshair,
   Download,
   Eye,
   FilePlus2,
   FileUp,
+  FlipHorizontal2,
   Grid,
   Layers,
   Maximize2,
   Minimize2,
+  Minus,
   Palette,
   Plus,
   Printer,
+  RotateCcw,
   RotateCw,
   Ruler,
   ScanLine,
   ScrollText,
   SquareDashedMousePointer,
   Trash2,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -57,6 +63,7 @@ import {
   CtpHorizontalAlign,
   CtpMarkingStyle,
   CtpSourcePage,
+  CtpTurnMode,
   CtpVerticalAlign,
   DesktopOrientation,
   GangTargetMode,
@@ -95,8 +102,8 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [isPreviewDragging, setIsPreviewDragging] = useState(false);
 
-  // Target Mode: Paper + Plate (default), Paper Only, CTP Plate Only, or Desktop Dummy
-  const [targetMode, setTargetMode] = useState<GangTargetMode>('paper-and-plate');
+  // Target Mode: Paper (default), CTP Plate, or Desktop Dummy
+  const [targetMode, setTargetMode] = useState<GangTargetMode>('paper');
 
   // Common Desktop Printer Dummy Parameters
   const [selectedDesktopPresetId, setSelectedDesktopPresetId] = useState<string>(
@@ -129,11 +136,13 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
   const [horizontalAlign, setHorizontalAlign] = useState<CtpHorizontalAlign>('center');
   const [verticalAlign, setVerticalAlign] = useState<CtpVerticalAlign>('gripper');
   const [gangMode, setGangMode] = useState<CtpGangMode>('auto');
+  const [turnMode, setTurnMode] = useState<CtpTurnMode>('sheetwise');
   const [bookOuts, setBookOuts] = useState<CtpBookOuts>('2-out');
   const [bookBinding, setBookBinding] = useState<CtpBookBinding>('saddle');
   const [autoRotate, setAutoRotate] = useState<boolean>(true);
   const [autoScaleDown, setAutoScaleDown] = useState<boolean>(true);
   const [stepRepeatPageId, setStepRepeatPageId] = useState<string | null>(null);
+  const [referencePageId, setReferencePageId] = useState<string | null>(null);
   const [activePlateIndex, setActivePlateIndex] = useState<number>(0);
   const [expandedPreview, setExpandedPreview] = useState<boolean>(false);
   const [previewZoom, setPreviewZoom] = useState<number>(1);
@@ -169,14 +178,20 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
     bleedGuide: true,
     registrationMarks: true,
     markingStyle: 'standard',
+    cropmarkScale: 1,
+    cropmarkThicknessPt: 0.35,
   });
   const [showSmartGuides, setShowSmartGuides] = useState<boolean>(true);
+  const [showGutterHandles, setShowGutterHandles] = useState<boolean>(true);
+  const [customGuttersMm, setCustomGuttersMm] = useState<Record<string, number>>({});
+  const [selectedGutterIds, setSelectedGutterIds] = useState<string[]>([]);
+  const [multiSelectGuttersMode, setMultiSelectGuttersMode] = useState<boolean>(false);
   const [hoverPointMm, setHoverPointMm] = useState<{ x: number; y: number } | null>(null);
   const svgCanvasRef = useRef<SVGSVGElement | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 6, 8, 12, 16];
+  const ZOOM_STEPS = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 6, 8, 12, 16];
 
   const stepZoom = useCallback((direction: 'in' | 'out' | 'reset') => {
     const el = previewViewportRef.current;
@@ -194,7 +209,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
       if (direction === 'in') {
         return ZOOM_STEPS.find((z) => z > prev + 0.001) ?? 16;
       }
-      return [...ZOOM_STEPS].reverse().find((z) => z < prev - 0.001) ?? 0.25;
+      return [...ZOOM_STEPS].reverse().find((z) => z < prev - 0.001) ?? 0.1;
     });
   }, []);
 
@@ -224,7 +239,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
           cy: (el.scrollTop + el.clientHeight / 2) / el.scrollHeight,
         };
       }
-      setPreviewZoom((prev) => Math.max(0.25, Math.min(16, Number((prev * factor).toFixed(2)))));
+      setPreviewZoom((prev) => Math.max(0.1, Math.min(16, Number((prev * factor).toFixed(2)))));
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
@@ -232,6 +247,10 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && selectedGutterIds.length > 0) {
+        setSelectedGutterIds([]);
+        return;
+      }
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const isZoomIn =
         e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd';
@@ -252,10 +271,10 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [stepZoom]);
+  }, [stepZoom, selectedGutterIds.length]);
 
   const updateZoom = (nextZoom: number) => {
-    const clamped = Math.max(0.25, Math.min(16, nextZoom));
+    const clamped = Math.max(0.1, Math.min(16, nextZoom));
     const el = previewViewportRef.current;
     if (el && el.scrollWidth > 0 && el.scrollHeight > 0) {
       pendingScrollRatioRef.current = {
@@ -428,6 +447,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
       horizontalAlign,
       verticalAlign,
       gangMode,
+      turnMode,
       bookOuts,
       bookBinding,
       autoRotate,
@@ -440,6 +460,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
       desktopSheetLabel,
       desktopOrientation,
       autoScaleDown,
+      customGuttersMm,
     });
   }, [
     sourcePages,
@@ -459,6 +480,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
     horizontalAlign,
     verticalAlign,
     gangMode,
+    turnMode,
     bookOuts,
     bookBinding,
     autoRotate,
@@ -471,6 +493,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
     desktopMarginMm,
     desktopSheetLabel,
     desktopOrientation,
+    customGuttersMm,
   ]);
 
   useEffect(() => {
@@ -480,6 +503,219 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
   }, [plates.length, activePlateIndex]);
 
   const currentPlate = plates[activePlateIndex] || plates[0];
+  const activePlateGutters = useMemo(
+    () => currentPlate.gutters || [],
+    [currentPlate.gutters],
+  );
+  const customGutterCount = Object.keys(customGuttersMm).length;
+  const selectedGutterIdSet = useMemo(
+    () => new Set(selectedGutterIds),
+    [selectedGutterIds],
+  );
+  const selectedGutters = useMemo(
+    () => activePlateGutters.filter((g) => selectedGutterIdSet.has(g.id)),
+    [activePlateGutters, selectedGutterIdSet],
+  );
+  const primaryGutterId = selectedGutterIds[selectedGutterIds.length - 1] ?? null;
+  const activeEditingGutter = useMemo(
+    () =>
+      (primaryGutterId && activePlateGutters.find((g) => g.id === primaryGutterId)) ||
+      selectedGutters[0] ||
+      null,
+    [activePlateGutters, primaryGutterId, selectedGutters],
+  );
+  const selectedAreMixed = useMemo(() => {
+    if (selectedGutters.length <= 1) return false;
+    const first = selectedGutters[0].sizeMm;
+    return selectedGutters.some((g) => Math.abs(g.sizeMm - first) > 0.005);
+  }, [selectedGutters]);
+  const selectedMinMaxFitMm = useMemo(() => {
+    if (selectedGutters.length === 0) return 60;
+    return Math.min(...selectedGutters.map((g) => g.maxFitMm));
+  }, [selectedGutters]);
+  const hasBothGutterAxes = useMemo(() => {
+    const hasX = activePlateGutters.some((g) => g.axis === 'x');
+    const hasY = activePlateGutters.some((g) => g.axis === 'y');
+    return hasX && hasY;
+  }, [activePlateGutters]);
+
+  useEffect(() => {
+    setSelectedGutterIds((prev) => {
+      if (prev.length === 0) return prev;
+      const valid = new Set(activePlateGutters.map((g) => g.id));
+      const filtered = prev.filter((id) => valid.has(id));
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [activePlateGutters]);
+
+  const handleSelectGutter = useCallback(
+    (gutterId: string, additive: boolean) => {
+      if (additive || multiSelectGuttersMode) {
+        setSelectedGutterIds((prev) =>
+          prev.includes(gutterId)
+            ? prev.filter((id) => id !== gutterId)
+            : [...prev, gutterId],
+        );
+      } else {
+        setSelectedGutterIds([gutterId]);
+      }
+    },
+    [multiSelectGuttersMode],
+  );
+
+  const selectAllGutters = useCallback(() => {
+    setSelectedGutterIds(activePlateGutters.map((g) => g.id));
+  }, [activePlateGutters]);
+
+  const selectGuttersByAxis = useCallback(
+    (axis: 'x' | 'y') => {
+      setSelectedGutterIds(
+        activePlateGutters.filter((g) => g.axis === axis).map((g) => g.id),
+      );
+    },
+    [activePlateGutters],
+  );
+
+  const clearGutterSelection = useCallback(() => {
+    setSelectedGutterIds([]);
+  }, []);
+
+  const updateCustomGutterMm = useCallback((gutterId: string, mm: number) => {
+    const clamped = Math.max(0, Math.min(250, Number(mm.toFixed(3))));
+    setCustomGuttersMm((prev) => ({ ...prev, [gutterId]: clamped }));
+  }, []);
+
+  const updateSelectedGuttersMm = useCallback(
+    (mm: number) => {
+      if (selectedGutterIds.length === 0) return;
+      const clamped = Math.max(0, Math.min(250, Number(mm.toFixed(3))));
+      setCustomGuttersMm((prev) => {
+        const next = { ...prev };
+        for (const id of selectedGutterIds) {
+          next[id] = clamped;
+        }
+        return next;
+      });
+    },
+    [selectedGutterIds],
+  );
+
+  const adjustSelectedGuttersByDeltaMm = useCallback(
+    (deltaMm: number) => {
+      if (selectedGutters.length === 0) return;
+      setCustomGuttersMm((prev) => {
+        const next = { ...prev };
+        for (const g of selectedGutters) {
+          const updated = Math.max(
+            0,
+            Math.min(250, Number((g.sizeMm + deltaMm).toFixed(3))),
+          );
+          next[g.id] = updated;
+        }
+        return next;
+      });
+    },
+    [selectedGutters],
+  );
+
+  const resetCustomGutter = useCallback((gutterId: string) => {
+    setCustomGuttersMm((prev) => {
+      if (!(gutterId in prev)) return prev;
+      const next = { ...prev };
+      delete next[gutterId];
+      return next;
+    });
+  }, []);
+
+  const resetSelectedGutters = useCallback(() => {
+    if (selectedGutterIds.length === 0) return;
+    setCustomGuttersMm((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of selectedGutterIds) {
+        if (id in next) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [selectedGutterIds]);
+
+  const resetAllCustomGutters = useCallback(() => {
+    setCustomGuttersMm({});
+    setSelectedGutterIds([]);
+  }, []);
+
+  const handleApplySetupToAllPages = useCallback(
+    (templatePageId?: string) => {
+      const refPage =
+        (templatePageId && sourcePages.find((p) => p.id === templatePageId)) ||
+        (referencePageId && sourcePages.find((p) => p.id === referencePageId)) ||
+        sourcePages[0];
+      const hasMultiplePages = sourcePages.length > 1;
+      const hasMultiplePlates = plates.length > 1;
+      if (!hasMultiplePages && !hasMultiplePlates) return;
+
+      if (refPage && hasMultiplePages) {
+        setSourcePages((prev) =>
+          prev.map((p) => ({
+            ...p,
+            included: refPage.included,
+            rotationDeg: refPage.rotationDeg,
+            copies: refPage.copies,
+          })),
+        );
+        setReferencePageId(refPage.id);
+      }
+
+      if (hasMultiplePlates) {
+        const srcPrefix = `${currentPlate.plateNumber}:`;
+        setCustomGuttersMm((prev) => {
+          const srcEntries = Object.entries(prev).filter(([k]) => k.startsWith(srcPrefix));
+          if (srcEntries.length === 0 && Object.keys(prev).length === 0) return prev;
+          const next: Record<string, number> = {};
+          for (const pl of plates) {
+            for (const [k, val] of srcEntries) {
+              const suffix = k.slice(srcPrefix.length);
+              next[`${pl.plateNumber}:${suffix}`] = val;
+            }
+          }
+          return next;
+        });
+      }
+
+      if (refPage && hasMultiplePages && hasMultiplePlates) {
+        onNotify(
+          `Applied setup (${refPage.rotationDeg}°${gangMode === 'auto' ? `, ${refPage.copies} copies` : ''}) & form spacing across all ${sourcePages.length} pages and ${plates.length} forms.`,
+        );
+      } else if (refPage && hasMultiplePages) {
+        onNotify(
+          `Applied setup (${refPage.rotationDeg}°${gangMode === 'auto' ? `, ${refPage.copies} copies` : ''}, ${refPage.included ? 'included' : 'excluded'}) across all ${sourcePages.length} pages.`,
+        );
+      } else {
+        onNotify(`Applied Form ${currentPlate.plateNumber} gutter spacing across all ${plates.length} forms.`);
+      }
+    },
+    [sourcePages, referencePageId, plates, currentPlate.plateNumber, gangMode, onNotify],
+  );
+
+  const handleApplyGuttersToAllForms = useCallback(() => {
+    if (plates.length <= 1) return;
+    const srcPrefix = `${currentPlate.plateNumber}:`;
+    setCustomGuttersMm((prev) => {
+      const srcEntries = Object.entries(prev).filter(([k]) => k.startsWith(srcPrefix));
+      const next: Record<string, number> = {};
+      for (const pl of plates) {
+        for (const [k, val] of srcEntries) {
+          const suffix = k.slice(srcPrefix.length);
+          next[`${pl.plateNumber}:${suffix}`] = val;
+        }
+      }
+      return next;
+    });
+    onNotify(`Applied Form ${currentPlate.plateNumber} gutter spacing across all ${plates.length} forms.`);
+  }, [plates, currentPlate.plateNumber, onNotify]);
 
   const svgDisplaySize = useMemo(() => {
     if (!viewportSize || viewportSize.width <= 0 || viewportSize.height <= 0) return null;
@@ -642,7 +878,9 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
     }
   };
 
-  const toggleGuide = (key: Exclude<keyof CtpGuideToggles, 'markingStyle'>) => {
+  const toggleGuide = (
+    key: 'colorGuide' | 'gripperGuide' | 'cropmarks' | 'bleedGuide' | 'registrationMarks',
+  ) => {
     setGuides((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
@@ -657,14 +895,14 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
   const pressFrameW = dummyInfo?.scaledToFit ? dummyInfo.pressWmm : currentPlate.plateWidthMm;
   const pressFrameH = dummyInfo?.scaledToFit ? dummyInfo.pressHmm : currentPlate.plateHeightMm;
   const activeSvgMode = dummyInfo?.scaledToFit ? dummyInfo.origTargetMode : targetMode;
-  const isActualPixelZoomed = actualPixelView && previewZoom > 1;
-  const hairlineVectorEffect = isActualPixelZoomed ? ('non-scaling-stroke' as const) : undefined;
+  const isActualPixelActive = actualPixelView;
+  const hairlineVectorEffect = isActualPixelActive ? ('non-scaling-stroke' as const) : undefined;
   const svgPxPerMm =
     svgDisplaySize && currentPlate.plateWidthMm > 0
       ? svgDisplaySize.width / currentPlate.plateWidthMm
       : 1;
   const hairlineDash = (dashMm: number, gapMm: number) =>
-    isActualPixelZoomed
+    isActualPixelActive
       ? `${(6 / Math.max(0.1, svgPxPerMm)).toFixed(2)} ${(4 / Math.max(0.1, svgPxPerMm)).toFixed(2)}`
       : `${dashMm} ${gapMm}`;
 
@@ -699,9 +937,20 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
     dummyScale,
     markingStyle,
   );
+  const cropmarkScale = guides.cropmarkScale ?? 1;
+  const cropmarkThicknessPt = guides.cropmarkThicknessPt ?? 0.35;
   const cropmarkSpec = useMemo(
-    () => computePlateCropmarks(currentPlate, markingStyle, dummyScale, 6, 0.8),
-    [currentPlate, markingStyle, dummyScale],
+    () =>
+      computePlateCropmarks(
+        currentPlate,
+        markingStyle,
+        dummyScale,
+        6,
+        0.8,
+        cropmarkScale,
+        cropmarkThicknessPt,
+      ),
+    [currentPlate, markingStyle, dummyScale, cropmarkScale, cropmarkThicknessPt],
   );
 
   const invSvgScale = 1 / Math.max(0.15, svgPxPerMm);
@@ -832,9 +1081,8 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                 <div className="text-[11px] font-medium text-slate-400 mb-1.5">
                   Output Target
                 </div>
-                <div className="grid grid-cols-4 gap-1 p-1 bg-[#0B0F17] border border-slate-800 rounded-lg">
+                <div className="grid grid-cols-3 gap-1 p-1 bg-[#0B0F17] border border-slate-800 rounded-lg">
                   {[
-                    { id: 'paper-and-plate', label: 'Paper+Plate' },
                     { id: 'paper', label: 'Paper' },
                     { id: 'plate', label: 'Plate' },
                     { id: 'dummy', label: 'Dummy' },
@@ -880,6 +1128,39 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                       }`}
                     >
                       {mode.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="text-[11px] font-medium text-slate-400 inline-flex items-center gap-1.5">
+                    <FlipHorizontal2 className="w-3 h-3 text-cyan-400 shrink-0" />
+                    <span>Press Turn</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-500 whitespace-nowrap">
+                    {turnMode === 'work-and-turn' ? 'L ↔ R · Same gripper' : 'Separate F / B forms'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1 p-1 bg-[#0B0F17] border border-slate-800 rounded-lg">
+                  {(
+                    [
+                      { id: 'sheetwise', label: 'Sheetwise' },
+                      { id: 'work-and-turn', label: 'Work & Turn' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setTurnMode(opt.id)}
+                      className={`py-1.5 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        turnMode === opt.id
+                          ? 'bg-cyan-500 text-slate-950 font-semibold'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {opt.label}
                     </button>
                   ))}
                 </div>
@@ -1303,6 +1584,240 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                 </div>
               </div>
 
+              {activePlateGutters.length > 0 && (
+                <div className="rounded-lg bg-[#0B0F17] border border-slate-800 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-slate-300 flex items-center gap-1.5 whitespace-nowrap">
+                      <Columns3 className="w-3 h-3 text-cyan-400 shrink-0" />
+                      <span>Each Gutter ({unit})</span>
+                      <span className="font-mono tabular-nums text-slate-500">
+                        · {activePlateGutters.length}
+                      </span>
+                    </span>
+                    {customGutterCount > 0 && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        {plates.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={handleApplyGuttersToAllForms}
+                            title="Copy current form gutter overrides to all forms"
+                            className="inline-flex items-center gap-1 text-[11px] text-cyan-300 hover:text-cyan-200 cursor-pointer whitespace-nowrap"
+                          >
+                            <CopyCheck className="w-3 h-3" />
+                            All Forms
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={resetAllCustomGutters}
+                          className="inline-flex items-center gap-1 text-[11px] text-amber-300 hover:text-amber-200 cursor-pointer whitespace-nowrap"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          Reset ({customGutterCount})
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {activePlateGutters.length > 1 && (
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          aria-pressed={multiSelectGuttersMode}
+                          onClick={() => setMultiSelectGuttersMode((v) => !v)}
+                          title="Toggle multi-select mode when clicking gutters on the sheet or list"
+                          className={`px-2 py-0.5 rounded border text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            multiSelectGuttersMode
+                              ? 'bg-cyan-500/20 border-cyan-500/60 text-cyan-300'
+                              : 'bg-[#131A26] border-slate-800 text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          Multi
+                        </button>
+                        <button
+                          type="button"
+                          onClick={selectAllGutters}
+                          className="px-2 py-0.5 rounded bg-[#131A26] border border-slate-800 text-[10px] text-slate-300 hover:text-cyan-300 hover:border-slate-700 cursor-pointer whitespace-nowrap"
+                        >
+                          All
+                        </button>
+                        {hasBothGutterAxes && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => selectGuttersByAxis('x')}
+                              className="px-2 py-0.5 rounded bg-[#131A26] border border-slate-800 text-[10px] text-slate-300 hover:text-cyan-300 hover:border-slate-700 cursor-pointer whitespace-nowrap"
+                            >
+                              Cols
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => selectGuttersByAxis('y')}
+                              className="px-2 py-0.5 rounded bg-[#131A26] border border-slate-800 text-[10px] text-slate-300 hover:text-cyan-300 hover:border-slate-700 cursor-pointer whitespace-nowrap"
+                            >
+                              Rows
+                            </button>
+                          </>
+                        )}
+                      </div>
+                      {selectedGutters.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={clearGutterSelection}
+                          className="text-[10px] text-slate-400 hover:text-slate-200 cursor-pointer whitespace-nowrap"
+                        >
+                          Clear ({selectedGutters.length})
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {selectedGutters.length > 1 && activeEditingGutter && (() => {
+                    const batchStepMm = unit === 'in' ? 1.5875 : 0.5;
+                    const anySelectedCustom = selectedGutters.some((g) => g.isCustom);
+                    return (
+                      <div className="rounded-md bg-cyan-500/10 border border-cyan-500/50 p-2 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-[10px]">
+                          <span className="font-semibold text-cyan-300 whitespace-nowrap">
+                            Adjust {selectedGutters.length} Selected ({unit})
+                          </span>
+                          <span className="font-mono tabular-nums text-slate-400 truncate">
+                            {selectedAreMixed
+                              ? 'Mixed sizes'
+                              : `Max ${displaySmallDim(selectedMinMaxFitMm)} ${unit}`}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => adjustSelectedGuttersByDeltaMm(-batchStepMm)}
+                            title="Decrease all selected gutters"
+                            aria-label="Decrease all selected gutters"
+                            className="p-1 rounded bg-[#0B0F17] border border-slate-800 text-slate-300 hover:text-white cursor-pointer shrink-0"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <div className="flex-1 min-w-0">
+                            <DimensionInput
+                              valueMm={activeEditingGutter.sizeMm}
+                              unit={unit}
+                              decimals={unit === 'in' ? 3 : 1}
+                              minMm={0}
+                              maxMm={Math.max(40, selectedMinMaxFitMm)}
+                              step={unit === 'in' ? 0.0625 : 0.5}
+                              ariaLabel={`Set all ${selectedGutters.length} selected gutters (${unit})`}
+                              onCommitMm={updateSelectedGuttersMm}
+                              className="w-full bg-[#0B0F17] border border-cyan-500/50 rounded px-2 py-1 text-[11px] font-mono tabular-nums text-slate-100 text-center focus:outline-none focus:border-cyan-400"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => adjustSelectedGuttersByDeltaMm(batchStepMm)}
+                            title="Increase all selected gutters"
+                            aria-label="Increase all selected gutters"
+                            className="p-1 rounded bg-[#0B0F17] border border-slate-800 text-slate-300 hover:text-white cursor-pointer shrink-0"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateSelectedGuttersMm(0)}
+                            className="px-1.5 py-1 rounded bg-[#0B0F17] border border-slate-800 text-[10px] font-medium text-slate-300 hover:text-cyan-300 cursor-pointer whitespace-nowrap"
+                          >
+                            0
+                          </button>
+                          {anySelectedCustom && (
+                            <button
+                              type="button"
+                              onClick={resetSelectedGutters}
+                              title="Reset all selected custom gutters"
+                              aria-label="Reset all selected custom gutters"
+                              className="p-1 rounded bg-[#0B0F17] border border-amber-500/40 text-amber-300 hover:text-amber-200 cursor-pointer shrink-0"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  <div className="grid grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-0.5">
+                    {activePlateGutters.map((g) => {
+                      const isSelected = selectedGutterIdSet.has(g.id);
+                      return (
+                        <div
+                          key={g.id}
+                          onClick={(e) =>
+                            handleSelectGutter(g.id, e.shiftKey || e.ctrlKey || e.metaKey)
+                          }
+                          className={`rounded-md border px-2 py-1.5 transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'bg-cyan-500/10 border-cyan-500/60'
+                              : g.isCustom
+                                ? 'bg-amber-500/5 border-amber-500/40'
+                                : 'bg-[#131A26]/70 border-slate-800/90 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1 mb-1">
+                            <div className="flex items-center gap-1 min-w-0">
+                              {activePlateGutters.length > 1 && (
+                                <input
+                                  type="checkbox"
+                                  checked={isSelected}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={() => handleSelectGutter(g.id, true)}
+                                  aria-label={`Select ${g.label}`}
+                                  className="accent-cyan-500 cursor-pointer shrink-0 w-3 h-3"
+                                />
+                              )}
+                              <span
+                                className={`text-[10px] truncate ${
+                                  isSelected
+                                    ? 'text-cyan-300 font-medium'
+                                    : g.isCustom
+                                      ? 'text-amber-300 font-medium'
+                                      : 'text-slate-400'
+                                }`}
+                                title={g.label}
+                              >
+                                {g.label}
+                              </span>
+                            </div>
+                            {g.isCustom && (
+                              <button
+                                type="button"
+                                title={`Reset ${g.label} to default`}
+                                aria-label={`Reset ${g.label}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  resetCustomGutter(g.id);
+                                }}
+                                className="text-slate-400 hover:text-amber-300 cursor-pointer shrink-0"
+                              >
+                                <RotateCcw className="w-2.5 h-2.5" />
+                              </button>
+                            )}
+                          </div>
+                          <DimensionInput
+                            valueMm={g.sizeMm}
+                            unit={unit}
+                            decimals={unit === 'in' ? 3 : 1}
+                            minMm={0}
+                            maxMm={Math.max(40, g.maxFitMm)}
+                            step={unit === 'in' ? 0.0625 : 0.5}
+                            ariaLabel={`${g.label} (${unit})`}
+                            onCommitMm={(mm) => updateCustomGutterMm(g.id, mm)}
+                            className="w-full bg-[#0B0F17] border border-slate-800 rounded px-2 py-1 text-[11px] font-mono tabular-nums text-slate-100 focus:outline-none focus:border-cyan-500"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Imposition Alignment (Full-width rows to prevent narrow icon/label clipping) */}
               <div className="space-y-2.5">
                 <div>
@@ -1425,6 +1940,185 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                   </span>
                 </div>
               </div>
+
+              {/* Cropmarks Scale & Thickness */}
+              <div className="rounded-lg bg-[#0B0F17] border border-slate-800 p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleGuide('cropmarks')}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer whitespace-nowrap"
+                  >
+                    <Crop className={`w-3 h-3 shrink-0 ${guides.cropmarks ? 'text-emerald-400' : 'text-slate-500'}`} />
+                    <span>Cropmarks</span>
+                    <span className={`font-mono text-[10px] ${guides.cropmarks ? 'text-emerald-400' : 'text-slate-500'}`}>
+                      {guides.cropmarks ? 'On' : 'Off'}
+                    </span>
+                  </button>
+                  {(Math.abs(cropmarkScale - 1) > 0.005 || Math.abs(cropmarkThicknessPt - 0.35) > 0.005) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setGuides((prev) => ({
+                          ...prev,
+                          cropmarkScale: 1,
+                          cropmarkThicknessPt: 0.35,
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 text-[11px] text-amber-300 hover:text-amber-200 cursor-pointer whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Reset
+                    </button>
+                  )}
+                </div>
+
+                <div className={`grid grid-cols-2 gap-2 ${guides.cropmarks ? '' : 'opacity-50'}`}>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1 text-[10px] text-slate-400">
+                      <span className="whitespace-nowrap">Scale (%)</span>
+                      <span className="font-mono tabular-nums text-slate-300">
+                        {Math.round(cropmarkScale * 100)}%
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label="Decrease cropmark scale"
+                        onClick={() =>
+                          setGuides((prev) => ({
+                            ...prev,
+                            cropmarkScale: Math.max(0.25, Number(((prev.cropmarkScale ?? 1) - 0.1).toFixed(2))),
+                          }))
+                        }
+                        className="p-1 rounded bg-[#131A26] border border-slate-800 text-slate-300 hover:text-white cursor-pointer shrink-0"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <input
+                        type="number"
+                        min={25}
+                        max={300}
+                        step={10}
+                        aria-label="Cropmarks Scale (%)"
+                        value={Math.round(cropmarkScale * 100)}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (!Number.isFinite(v) || v <= 0) return;
+                          setGuides((prev) => ({
+                            ...prev,
+                            cropmarkScale: Math.max(0.25, Math.min(3, v / 100)),
+                          }));
+                        }}
+                        className="w-full min-w-0 bg-[#131A26] border border-slate-800 rounded px-1.5 py-1 text-[11px] font-mono tabular-nums text-slate-100 text-center focus:outline-none focus:border-emerald-500"
+                      />
+                      <button
+                        type="button"
+                        aria-label="Increase cropmark scale"
+                        onClick={() =>
+                          setGuides((prev) => ({
+                            ...prev,
+                            cropmarkScale: Math.min(3, Number(((prev.cropmarkScale ?? 1) + 0.1).toFixed(2))),
+                          }))
+                        }
+                        className="p-1 rounded bg-[#131A26] border border-slate-800 text-slate-300 hover:text-white cursor-pointer shrink-0"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <input
+                      type="range"
+                      min={25}
+                      max={250}
+                      step={5}
+                      aria-label="Cropmarks Scale slider"
+                      value={Math.min(250, Math.max(25, Math.round(cropmarkScale * 100)))}
+                      onChange={(e) =>
+                        setGuides((prev) => ({
+                          ...prev,
+                          cropmarkScale: Number(e.target.value) / 100,
+                        }))
+                      }
+                      className="w-full accent-emerald-500 cursor-pointer h-1.5"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1 text-[10px] text-slate-400">
+                      <span className="whitespace-nowrap">Weight (pt)</span>
+                      <span className="font-mono tabular-nums text-slate-300">
+                        {Number(cropmarkThicknessPt.toFixed(2))} pt
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label="Decrease cropmark thickness"
+                        onClick={() =>
+                          setGuides((prev) => ({
+                            ...prev,
+                            cropmarkThicknessPt: Math.max(
+                              0.1,
+                              Number(((prev.cropmarkThicknessPt ?? 0.35) - 0.05).toFixed(2)),
+                            ),
+                          }))
+                        }
+                        className="p-1 rounded bg-[#131A26] border border-slate-800 text-slate-300 hover:text-white cursor-pointer shrink-0"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <input
+                        type="number"
+                        min={0.1}
+                        max={3}
+                        step={0.05}
+                        aria-label="Cropmarks Thickness (pt)"
+                        value={Number(cropmarkThicknessPt.toFixed(2))}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (!Number.isFinite(v) || v <= 0) return;
+                          setGuides((prev) => ({
+                            ...prev,
+                            cropmarkThicknessPt: Math.max(0.1, Math.min(3, v)),
+                          }));
+                        }}
+                        className="w-full min-w-0 bg-[#131A26] border border-slate-800 rounded px-1.5 py-1 text-[11px] font-mono tabular-nums text-slate-100 text-center focus:outline-none focus:border-emerald-500"
+                      />
+                      <button
+                        type="button"
+                        aria-label="Increase cropmark thickness"
+                        onClick={() =>
+                          setGuides((prev) => ({
+                            ...prev,
+                            cropmarkThicknessPt: Math.min(
+                              3,
+                              Number(((prev.cropmarkThicknessPt ?? 0.35) + 0.05).toFixed(2)),
+                            ),
+                          }))
+                        }
+                        className="p-1 rounded bg-[#131A26] border border-slate-800 text-slate-300 hover:text-white cursor-pointer shrink-0"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.1}
+                      max={2}
+                      step={0.05}
+                      aria-label="Cropmarks Thickness slider"
+                      value={Math.min(2, Math.max(0.1, cropmarkThicknessPt))}
+                      onChange={(e) =>
+                        setGuides((prev) => ({
+                          ...prev,
+                          cropmarkThicknessPt: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-emerald-500 cursor-pointer h-1.5"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
 
             {/* Multi-File & Multi-Page TIF/PDF Artwork Queue */}
@@ -1479,7 +2173,11 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                   {sourcePages.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setSourcePages([])}
+                      onClick={() => {
+                        setSourcePages([]);
+                        setReferencePageId(null);
+                        resetAllCustomGutters();
+                      }}
                       className="px-1.5 py-1 text-[11px] text-slate-400 hover:text-red-400 cursor-pointer whitespace-nowrap"
                     >
                       Clear
@@ -1487,6 +2185,21 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                   )}
                 </div>
               </div>
+
+              {sourcePages.length > 0 && (
+                <div className="pb-2.5">
+                  <button
+                    type="button"
+                    disabled={sourcePages.length <= 1 && plates.length <= 1}
+                    onClick={() => handleApplySetupToAllPages()}
+                    title="Copy the active page rotation, copy count, include state, and current form spacing across all pages & forms"
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B0F17] border border-cyan-500/40 text-xs font-medium text-cyan-300 hover:bg-cyan-500/15 hover:border-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <CopyCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>Apply Setup to All Pages</span>
+                  </button>
+                </div>
+              )}
 
               {showCustomCreator && (
                 <form
@@ -1597,13 +2310,14 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                         <input
                           type="checkbox"
                           checked={pg.included}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            setReferencePageId(pg.id);
                             setSourcePages((prev) =>
                               prev.map((item) =>
                                 item.id === pg.id ? { ...item, included: e.target.checked } : item,
                               ),
-                            )
-                          }
+                            );
+                          }}
                           aria-label={`Include ${pg.fileName} page ${pg.pageNumber}`}
                           className="accent-cyan-500 cursor-pointer shrink-0"
                         />
@@ -1640,15 +2354,16 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                               title="Copy count on gang-up"
                               aria-label={`Copies for ${pg.fileName} page ${pg.pageNumber}`}
                               value={pg.copies}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                setReferencePageId(pg.id);
                                 setSourcePages((prev) =>
                                   prev.map((item) =>
                                     item.id === pg.id
                                       ? { ...item, copies: Math.max(1, Math.min(100, Number(e.target.value) || 1)) }
                                       : item,
                                   ),
-                                )
-                              }
+                                );
+                              }}
                               className="w-11 bg-[#0B0F17] border border-slate-800 rounded px-1.5 py-1 text-xs font-mono tabular-nums text-slate-100 text-center"
                             />
                           )}
@@ -1671,7 +2386,8 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                             type="button"
                             title="Rotate 90°"
                             aria-label="Rotate 90°"
-                            onClick={() =>
+                            onClick={() => {
+                              setReferencePageId(pg.id);
                               setSourcePages((prev) =>
                                 prev.map((item) =>
                                   item.id === pg.id
@@ -1681,12 +2397,24 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                                       }
                                     : item,
                                 ),
-                              )
-                            }
+                              );
+                            }}
                             className="p-1.5 rounded bg-[#0B0F17] border border-slate-800 text-slate-300 hover:text-white cursor-pointer"
                           >
                             <RotateCw className="w-3.5 h-3.5" />
                           </button>
+
+                          {sourcePages.length > 1 && (
+                            <button
+                              type="button"
+                              title="Apply this page's setup to all pages"
+                              aria-label="Apply this page's setup to all pages"
+                              onClick={() => handleApplySetupToAllPages(pg.id)}
+                              className="p-1.5 rounded bg-[#0B0F17] border border-slate-800 text-cyan-300 hover:text-cyan-200 hover:border-cyan-500/50 cursor-pointer"
+                            >
+                              <CopyCheck className="w-3.5 h-3.5" />
+                            </button>
+                          )}
 
                           <button
                             type="button"
@@ -1826,6 +2554,26 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  aria-pressed={showGutterHandles}
+                  onClick={() => {
+                    setShowGutterHandles((prev) => {
+                      if (prev) setSelectedGutterIds([]);
+                      return !prev;
+                    });
+                  }}
+                  title="Show clickable per-gutter size handles directly on the live preview"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    showGutterHandles
+                      ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-300 hover:bg-cyan-500/25'
+                      : 'bg-[#0B0F17] border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                  }`}
+                >
+                  <Columns3 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Edit Gutters</span>
+                </button>
+
+                <button
+                  type="button"
                   aria-pressed={showSmartGuides}
                   onClick={() => {
                     setShowSmartGuides((prev) => !prev);
@@ -1849,7 +2597,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                 <div className="flex items-center gap-0.5 bg-[#0B0F17] border border-slate-800 rounded-md p-0.5">
                   <button
                     type="button"
-                    disabled={previewZoom <= 0.25}
+                    disabled={previewZoom <= 0.1}
                     onClick={handleZoomOut}
                     title="Zoom out"
                     aria-label="Zoom out"
@@ -1876,26 +2624,24 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                   >
                     <ZoomIn className="w-3.5 h-3.5" />
                   </button>
-                  {previewZoom > 1 && (
-                    <button
-                      type="button"
-                      aria-pressed={actualPixelView}
-                      onClick={handleToggleActualPixelView}
-                      title={
-                        actualPixelView
-                          ? 'Disable Actual Pixel View (return to smoothed preview)'
-                          : 'View full native resolution actual pixels (including press guides) while zoomed in'
-                      }
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 ml-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                        actualPixelView
-                          ? 'bg-cyan-500 text-slate-950 font-semibold'
-                          : 'bg-[#192232] text-slate-200 hover:text-cyan-300'
-                      }`}
-                    >
-                      <Eye className="w-3 h-3" />
-                      {isLoadingHighRes ? 'Loading Px...' : 'Actual Px'}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    aria-pressed={actualPixelView}
+                    onClick={handleToggleActualPixelView}
+                    title={
+                      actualPixelView
+                        ? 'Disable Actual Pixel View (return to smoothed preview)'
+                        : 'View full native resolution actual pixels (including press guides) at any zoom level'
+                    }
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 ml-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      actualPixelView
+                        ? 'bg-cyan-500 text-slate-950 font-semibold'
+                        : 'bg-[#192232] text-slate-200 hover:text-cyan-300'
+                    }`}
+                  >
+                    <Eye className="w-3 h-3" />
+                    {isLoadingHighRes ? 'Loading Px...' : 'Actual Px'}
+                  </button>
                 </div>
 
                 <button
@@ -2006,7 +2752,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                 type="button"
                 aria-pressed={guides.cropmarks}
                 aria-label="Cropmarks"
-                title="Cropmarks"
+                title={`Cropmarks (${Math.round(cropmarkScale * 100)}% · ${Number(cropmarkThicknessPt.toFixed(2))} pt)`}
                 onClick={() => toggleGuide('cropmarks')}
                 className={`w-8 h-8 rounded-lg flex items-center justify-center border transition-colors cursor-pointer ${
                   guides.cropmarks
@@ -2144,7 +2890,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                 viewBox={`0 0 ${currentPlate.plateWidthMm} ${currentPlate.plateHeightMm}`}
                 width={svgDisplaySize?.width}
                 height={svgDisplaySize?.height}
-                shapeRendering={isActualPixelZoomed ? 'crispEdges' : undefined}
+                shapeRendering={isActualPixelActive ? 'crispEdges' : undefined}
                 onMouseMove={(e) => {
                   if (!showSmartGuides || isPanning) return;
                   const svgEl = svgCanvasRef.current;
@@ -2186,7 +2932,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                     stroke="#F59E0B"
                     strokeOpacity="0.45"
                     vectorEffect={hairlineVectorEffect}
-                    strokeWidth={isActualPixelZoomed ? 1 : 2.5}
+                    strokeWidth={isActualPixelActive ? 1 : 2.5}
                   />
                 </pattern>
                 <pattern
@@ -2204,7 +2950,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                     stroke="#38BDF8"
                     strokeOpacity="0.35"
                     vectorEffect={hairlineVectorEffect}
-                    strokeWidth={isActualPixelZoomed ? 1 : 2}
+                    strokeWidth={isActualPixelActive ? 1 : 2}
                   />
                 </pattern>
               </defs>
@@ -2230,7 +2976,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                       : '#475569'
                 }
                 vectorEffect={hairlineVectorEffect}
-                strokeWidth={isActualPixelZoomed ? 1 : dummyInfo?.isDummy ? 1.3 : 1.8}
+                strokeWidth={isActualPixelActive ? 1 : dummyInfo?.isDummy ? 1.3 : 1.8}
               />
 
               {/* Desktop Printer Safe Margin Box */}
@@ -2244,7 +2990,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                   stroke="#1E293B"
                   strokeDasharray={hairlineDash(3, 3)}
                   vectorEffect={hairlineVectorEffect}
-                  strokeWidth={isActualPixelZoomed ? 1 : 0.7}
+                  strokeWidth={isActualPixelActive ? 1 : 0.7}
                 />
               )}
 
@@ -2258,7 +3004,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                   fill={activeSvgMode === 'paper' ? '#0F172A' : '#162032'}
                   stroke={activeSvgMode === 'paper' ? '#38BDF8' : '#64748B'}
                   vectorEffect={hairlineVectorEffect}
-                  strokeWidth={isActualPixelZoomed ? 1 : 1.1}
+                  strokeWidth={isActualPixelActive ? 1 : 1.1}
                 />
               )}
 
@@ -2274,7 +3020,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                     stroke="#38BDF8"
                     strokeDasharray={hairlineDash(6, 3)}
                     vectorEffect={hairlineVectorEffect}
-                    strokeWidth={isActualPixelZoomed ? 1 : 1.2}
+                    strokeWidth={isActualPixelActive ? 1 : 1.2}
                   />
                   {/* Paper Printable Area */}
                   <rect
@@ -2291,7 +3037,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                     stroke="#1E293B"
                     strokeDasharray={hairlineDash(4, 4)}
                     vectorEffect={hairlineVectorEffect}
-                    strokeWidth={isActualPixelZoomed ? 1 : 0.8}
+                    strokeWidth={isActualPixelActive ? 1 : 0.8}
                   />
                 </g>
               )}
@@ -2310,7 +3056,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                   stroke="#334155"
                   strokeDasharray={hairlineDash(4, 4)}
                   vectorEffect={hairlineVectorEffect}
-                  strokeWidth={isActualPixelZoomed ? 1 : 0.8}
+                  strokeWidth={isActualPixelActive ? 1 : 0.8}
                 />
               )}
 
@@ -2355,7 +3101,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                               fill={patch.previewHex}
                               stroke="#64748B"
                               vectorEffect={hairlineVectorEffect}
-                              strokeWidth={isActualPixelZoomed ? 1 : Math.max(0.2, 0.35 * dummyScale)}
+                              strokeWidth={isActualPixelActive ? 1 : Math.max(0.2, 0.35 * dummyScale)}
                             />
                             <rect
                               x={rightBarX}
@@ -2365,7 +3111,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                               fill={patch.previewHex}
                               stroke="#64748B"
                               vectorEffect={hairlineVectorEffect}
-                              strokeWidth={isActualPixelZoomed ? 1 : Math.max(0.2, 0.35 * dummyScale)}
+                              strokeWidth={isActualPixelActive ? 1 : Math.max(0.2, 0.35 * dummyScale)}
                             />
                           </g>
                         );
@@ -2386,7 +3132,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                           fill={patch.previewHex}
                           stroke="#64748B"
                           vectorEffect={hairlineVectorEffect}
-                          strokeWidth={isActualPixelZoomed ? 1 : Math.max(0.2, 0.35 * dummyScale)}
+                          strokeWidth={isActualPixelActive ? 1 : Math.max(0.2, 0.35 * dummyScale)}
                         />
                       ))}
 
@@ -2445,7 +3191,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                       height={rawH}
                       preserveAspectRatio="none"
                       className={
-                        actualPixelView && previewZoom > 1
+                        isActualPixelActive
                           ? '[image-rendering:pixelated]'
                           : undefined
                       }
@@ -2467,7 +3213,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                         stroke="#EC4899"
                         strokeDasharray={hairlineDash(3, 2)}
                         vectorEffect={hairlineVectorEffect}
-                        strokeWidth={isActualPixelZoomed ? 1 : Math.max(0.6, 1.1 * dummyScale)}
+                        strokeWidth={isActualPixelActive ? 1 : Math.max(0.6, 1.1 * dummyScale)}
                       />
                     )}
 
@@ -2481,7 +3227,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                       stroke="#22D3EE"
                       strokeOpacity={0.65}
                       vectorEffect={hairlineVectorEffect}
-                      strokeWidth={isActualPixelZoomed ? 1 : Math.max(0.5, 0.9 * dummyScale)}
+                      strokeWidth={isActualPixelActive ? 1 : Math.max(0.5, 0.9 * dummyScale)}
                     />
 
                     {/* Book Style Auto-Paging Badge */}
@@ -2500,7 +3246,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                           fillOpacity={0.85}
                           stroke={slot.isBlank ? '#475569' : '#22D3EE'}
                           vectorEffect={hairlineVectorEffect}
-                          strokeWidth={isActualPixelZoomed ? 1 : 0.6 * badgeScale}
+                          strokeWidth={isActualPixelActive ? 1 : 0.6 * badgeScale}
                         />
                         <text
                           x={slot.xMm + 4 * badgeScale}
@@ -2528,7 +3274,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                           fillOpacity={0.9}
                           stroke="#34D399"
                           vectorEffect={hairlineVectorEffect}
-                          strokeWidth={isActualPixelZoomed ? 1 : 0.55 * badgeScale}
+                          strokeWidth={isActualPixelActive ? 1 : 0.55 * badgeScale}
                         />
                         <text
                           x={slot.xMm + slot.widthMm - 13.75 * badgeScale}
@@ -2552,7 +3298,11 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                 <g
                   stroke={cropmarkSpec.strokeHex}
                   strokeOpacity={cropmarkSpec.strokeOpacity}
-                  strokeWidth={isActualPixelZoomed ? 1 : cropmarkSpec.strokeWidthMm}
+                  strokeWidth={
+                    isActualPixelActive
+                      ? Math.max(0.5, cropmarkThicknessPt / 0.35)
+                      : cropmarkSpec.strokeWidthMm
+                  }
                 >
                   {cropmarkSpec.segments.map((seg, idx) => (
                     <line
@@ -2607,7 +3357,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                       fill="url(#ctpGripperPattern)"
                       stroke="#F59E0B"
                       vectorEffect={hairlineVectorEffect}
-                      strokeWidth={isActualPixelZoomed ? 1 : Math.max(0.6, 1.1 * dummyScale)}
+                      strokeWidth={isActualPixelActive ? 1 : Math.max(0.6, 1.1 * dummyScale)}
                     />
                     <circle
                       cx={pressFrameX + pressFrameW / 2}
@@ -2616,7 +3366,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                       fill="none"
                       stroke="#FBBF24"
                       vectorEffect={hairlineVectorEffect}
-                      strokeWidth={isActualPixelZoomed ? 1 : Math.max(0.6, 1.2 * dummyScale)}
+                      strokeWidth={isActualPixelActive ? 1 : Math.max(0.6, 1.2 * dummyScale)}
                     />
                     <line
                       x1={pressFrameX + pressFrameW / 2 - punchR * 1.5}
@@ -2625,7 +3375,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                       y2={centerY}
                       stroke="#FBBF24"
                       vectorEffect={hairlineVectorEffect}
-                      strokeWidth={isActualPixelZoomed ? 1 : Math.max(0.5, dummyScale)}
+                      strokeWidth={isActualPixelActive ? 1 : Math.max(0.5, dummyScale)}
                     />
                     <text
                       x={labelX}
@@ -2679,7 +3429,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                         stroke="#38BDF8"
                         strokeDasharray={hairlineDash(3, 2)}
                         vectorEffect={hairlineVectorEffect}
-                        strokeWidth={isActualPixelZoomed ? 1 : Math.max(0.5, 0.9 * dummyScale)}
+                        strokeWidth={isActualPixelActive ? 1 : Math.max(0.5, 0.9 * dummyScale)}
                       />
                       <text
                         x={currentPlate.paperXmm + currentPlate.paperWidthMm - pgInset}
@@ -2717,7 +3467,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                     stroke="#22D3EE"
                     strokeDasharray={hairlineDash(4, 3)}
                     vectorEffect={hairlineVectorEffect}
-                    strokeWidth={isActualPixelZoomed ? 1 : Math.max(0.6, dummyScale)}
+                    strokeWidth={isActualPixelActive ? 1 : Math.max(0.6, dummyScale)}
                   />
                   <text
                     x={activeGuideRight - activeGuideMargin - 3 * dummyScale}
@@ -2792,7 +3542,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                 const rIn = marksGeo.regInnerRadiusMm;
                 const arm = marksGeo.regArmMm;
                 const starR = marksGeo.starRadiusMm;
-                const regStrokeW = isActualPixelZoomed ? 1 : Math.max(0.4, 0.75 * dummyScale);
+                const regStrokeW = isActualPixelActive ? 1 : Math.max(0.4, 0.75 * dummyScale);
                 return (
                   <g>
                     <g stroke="#CBD5E1" strokeWidth={regStrokeW} fill="none">
@@ -2865,7 +3615,7 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                   const rightCx = activeGuideRight - marksGeo.tomboSideCenterXOffsetMm;
                   const cL = marksGeo.cornerLOffsetMm;
                   const edgePad = 1.2 * dummyScale;
-                  const strokeW = isActualPixelZoomed ? 1 : Math.max(0.45, 0.8 * dummyScale);
+                  const strokeW = isActualPixelActive ? 1 : Math.max(0.45, 0.8 * dummyScale);
 
                   const segs: [number, number, number, number][] = [
                     // Top-Center Tombo
@@ -2933,6 +3683,161 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
                   · FORM {currentPlate.plateNumber}/{currentPlate.totalPlates}
                 </text>
               )}
+              {/* Work & Turn Center Axis Overlay (L <-> R Turn, Same Gripper) */}
+              {currentPlate.workAndTurnAxisXmm !== undefined && (() => {
+                const axisX = currentPlate.workAndTurnAxisXmm;
+                const topY = activeGuideTop + activeGuideMargin;
+                const botY = currentPlate.activeGripperLineYmm;
+                const tagW = 116 * invSvgScale;
+                const tagH = 14 * invSvgScale;
+                const tagY = Math.min(
+                  botY - tagH - 4 * invSvgScale,
+                  topY + 10 * invSvgScale,
+                );
+                return (
+                  <g pointerEvents="none">
+                    <line
+                      x1={axisX}
+                      y1={activeGuideTop}
+                      x2={axisX}
+                      y2={activeGuideBottom}
+                      stroke="#F59E0B"
+                      strokeOpacity={0.85}
+                      strokeDasharray={hairlineDash(5, 3)}
+                      vectorEffect={hairlineVectorEffect}
+                      strokeWidth={isActualPixelActive ? 1.2 : Math.max(0.7, 1.1 * dummyScale)}
+                    />
+                    <rect
+                      x={axisX - tagW / 2}
+                      y={tagY}
+                      width={tagW}
+                      height={tagH}
+                      rx={3 * invSvgScale}
+                      fill="#0B0F17"
+                      fillOpacity={0.92}
+                      stroke="#F59E0B"
+                      strokeWidth={0.85 * invSvgScale}
+                    />
+                    <text
+                      x={axisX}
+                      y={tagY + tagH / 2}
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fill="#FCD34D"
+                      fontSize={8.5 * invSvgScale}
+                      fontWeight={600}
+                      fontFamily="JetBrains Mono, monospace"
+                    >
+                      WORK & TURN · L↔R
+                    </text>
+                  </g>
+                );
+              })()}
+
+              {/* Interactive Live-Edit Per-Gutter Handles */}
+              {showGutterHandles && activePlateGutters.length > 0 && (
+                <g>
+                  {activePlateGutters.map((g) => {
+                    const isSelected = selectedGutterIdSet.has(g.id);
+                    const isX = g.axis === 'x';
+                    const midX = g.xMm + g.widthMm / 2;
+                    const midY = g.yMm + g.heightMm / 2;
+                    const minHitMm = 14 * invSvgScale;
+                    const hitW = isX ? Math.max(g.widthMm, minHitMm) : g.widthMm;
+                    const hitH = isX ? g.heightMm : Math.max(g.heightMm, minHitMm);
+                    const hitX = isX ? midX - hitW / 2 : g.xMm;
+                    const hitY = isX ? g.yMm : midY - hitH / 2;
+
+                    const labelStr = `${formatGuideMeasure(g.sizeMm, unit === 'in')}${g.isCustom ? '*' : ''}`;
+                    const badgeW = Math.max(24 * invSvgScale, (labelStr.length * 6.2 + 12) * invSvgScale);
+                    const badgeH = 15 * invSvgScale;
+                    const strokeColor = isSelected
+                      ? '#22D3EE'
+                      : g.isCustom
+                        ? '#F59E0B'
+                        : '#64748B';
+                    const textColor = isSelected
+                      ? '#67E8F9'
+                      : g.isCustom
+                        ? '#FCD34D'
+                        : '#CBD5E1';
+
+                    return (
+                      <g
+                        key={g.id}
+                        className="cursor-pointer"
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSelectGutter(g.id, e.shiftKey || e.ctrlKey || e.metaKey);
+                        }}
+                      >
+                        <rect
+                          x={hitX}
+                          y={hitY}
+                          width={Math.max(0.5, hitW)}
+                          height={Math.max(0.5, hitH)}
+                          fill={
+                            isSelected
+                              ? '#22D3EE'
+                              : g.isCustom
+                                ? '#F59E0B'
+                                : '#38BDF8'
+                          }
+                          fillOpacity={isSelected ? 0.16 : g.isCustom ? 0.08 : 0.03}
+                        />
+                        {isX ? (
+                          <line
+                            x1={midX}
+                            y1={g.yMm}
+                            x2={midX}
+                            y2={g.yMm + g.heightMm}
+                            stroke={strokeColor}
+                            strokeOpacity={isSelected || g.isCustom ? 0.9 : 0.45}
+                            strokeDasharray={`${3 * invSvgScale} ${2 * invSvgScale}`}
+                            strokeWidth={(isSelected ? 1.4 : 0.9) * invSvgScale}
+                          />
+                        ) : (
+                          <line
+                            x1={g.xMm}
+                            y1={midY}
+                            x2={g.xMm + g.widthMm}
+                            y2={midY}
+                            stroke={strokeColor}
+                            strokeOpacity={isSelected || g.isCustom ? 0.9 : 0.45}
+                            strokeDasharray={`${3 * invSvgScale} ${2 * invSvgScale}`}
+                            strokeWidth={(isSelected ? 1.4 : 0.9) * invSvgScale}
+                          />
+                        )}
+                        <rect
+                          x={midX - badgeW / 2}
+                          y={midY - badgeH / 2}
+                          width={badgeW}
+                          height={badgeH}
+                          rx={3.5 * invSvgScale}
+                          fill="#0B0F17"
+                          fillOpacity={0.92}
+                          stroke={strokeColor}
+                          strokeWidth={(isSelected ? 1.3 : 0.9) * invSvgScale}
+                        />
+                        <text
+                          x={midX}
+                          y={midY}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fill={textColor}
+                          fontSize={9.5 * invSvgScale}
+                          fontWeight={isSelected || g.isCustom ? 700 : 500}
+                          fontFamily="JetBrains Mono, monospace"
+                        >
+                          {labelStr}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </g>
+              )}
+
               {/* Interactive Hover Smart Guides (Size & 4-Way Distances) */}
               {smartGuides && (() => {
                 const capHalf = 4 * invSvgScale;
@@ -3304,6 +4209,215 @@ export const CtpGangUpView: React.FC<CtpGangUpViewProps> = ({
               </svg>
               </div>
             </div>
+
+            {/* Live Floating Per-Gutter / Batch Inline Editor HUD */}
+            {activeEditingGutter && (() => {
+              const isMulti = selectedGutters.length > 1;
+              const gIdx = activePlateGutters.findIndex((g) => g.id === activeEditingGutter.id);
+              const prevGutter = !isMulti && gIdx > 0 ? activePlateGutters[gIdx - 1] : null;
+              const nextGutter =
+                !isMulti && gIdx >= 0 && gIdx < activePlateGutters.length - 1
+                  ? activePlateGutters[gIdx + 1]
+                  : null;
+              const stepMm = unit === 'in' ? 1.5875 : 0.5;
+              const anySelectedCustom = selectedGutters.some((g) => g.isCustom);
+              return (
+                <div
+                  key="live-gutter-hud"
+                  role="dialog"
+                  aria-label={
+                    isMulti
+                      ? `Edit ${selectedGutters.length} selected gutters`
+                      : `Edit ${activeEditingGutter.label}`
+                  }
+                  className="absolute top-3.5 left-4 z-20 w-80 rounded-xl bg-[#131A26]/95 backdrop-blur-md border border-cyan-500/60 shadow-2xl p-3 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-100 flex items-center gap-1.5 truncate">
+                        <Columns3 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                        <span className="truncate">
+                          {isMulti
+                            ? `${selectedGutters.length} Gutters Selected`
+                            : activeEditingGutter.label}
+                        </span>
+                      </div>
+                      <div className="text-[10px] font-mono tabular-nums text-slate-400 mt-0.5 truncate">
+                        {isMulti
+                          ? selectedAreMixed
+                            ? `Mixed sizes · Enter sets all · Min max-fit ${displaySmallDim(selectedMinMaxFitMm)} ${unit}`
+                            : `Uniform ${displaySmallDim(activeEditingGutter.sizeMm)} ${unit} · Max fit ${displaySmallDim(selectedMinMaxFitMm)} ${unit}`
+                          : `${activeEditingGutter.axis === 'x' ? 'Horizontal gap' : 'Vertical gap'} · Max fit ${displaySmallDim(activeEditingGutter.maxFitMm)} ${unit}`}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {!isMulti && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={!prevGutter}
+                            onClick={() => prevGutter && setSelectedGutterIds([prevGutter.id])}
+                            title="Previous gutter"
+                            aria-label="Previous gutter"
+                            className="p-1 rounded bg-[#0B0F17] border border-slate-800 text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!nextGutter}
+                            onClick={() => nextGutter && setSelectedGutterIds([nextGutter.id])}
+                            title="Next gutter"
+                            aria-label="Next gutter"
+                            className="p-1 rounded bg-[#0B0F17] border border-slate-800 text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer"
+                          >
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={clearGutterSelection}
+                        title="Close gutter editor (Esc)"
+                        aria-label="Close gutter editor"
+                        className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {activePlateGutters.length > 1 && (
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          aria-pressed={multiSelectGuttersMode}
+                          onClick={() => setMultiSelectGuttersMode((v) => !v)}
+                          title="Keep adding/removing gutters when clicking handles (or Shift/Ctrl+Click)"
+                          className={`px-2 py-0.5 rounded border text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            multiSelectGuttersMode
+                              ? 'bg-cyan-500/20 border-cyan-500/60 text-cyan-300'
+                              : 'bg-[#0B0F17] border-slate-800 text-slate-300 hover:border-slate-700'
+                          }`}
+                        >
+                          {multiSelectGuttersMode ? 'Multi: On' : '+ Multi'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={selectAllGutters}
+                          className="px-2 py-0.5 rounded bg-[#0B0F17] border border-slate-800 text-[10px] text-slate-300 hover:text-cyan-300 hover:border-slate-700 cursor-pointer whitespace-nowrap"
+                        >
+                          All ({activePlateGutters.length})
+                        </button>
+                        {hasBothGutterAxes && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => selectGuttersByAxis('x')}
+                              className="px-2 py-0.5 rounded bg-[#0B0F17] border border-slate-800 text-[10px] text-slate-300 hover:text-cyan-300 hover:border-slate-700 cursor-pointer whitespace-nowrap"
+                            >
+                              Cols
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => selectGuttersByAxis('y')}
+                              className="px-2 py-0.5 rounded bg-[#0B0F17] border border-slate-800 text-[10px] text-slate-300 hover:text-cyan-300 hover:border-slate-700 cursor-pointer whitespace-nowrap"
+                            >
+                              Rows
+                            </button>
+                          </>
+                        )}
+                      </div>
+                      {isMulti && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedGutterIds([activeEditingGutter.id])}
+                          className="text-[10px] text-slate-400 hover:text-slate-200 cursor-pointer whitespace-nowrap"
+                        >
+                          Single
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => adjustSelectedGuttersByDeltaMm(-stepMm)}
+                      title={isMulti ? 'Decrease all selected gutters' : 'Decrease gutter'}
+                      aria-label={isMulti ? 'Decrease all selected gutters' : 'Decrease gutter'}
+                      className="p-1.5 rounded-lg bg-[#0B0F17] border border-slate-800 text-slate-300 hover:text-white cursor-pointer shrink-0"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <div className="flex-1 min-w-0">
+                      <DimensionInput
+                        valueMm={activeEditingGutter.sizeMm}
+                        unit={unit}
+                        decimals={unit === 'in' ? 3 : 1}
+                        minMm={0}
+                        maxMm={Math.max(60, isMulti ? selectedMinMaxFitMm : activeEditingGutter.maxFitMm)}
+                        step={unit === 'in' ? 0.0625 : 0.5}
+                        autoFocus
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === 'Escape') {
+                            e.preventDefault();
+                            clearGutterSelection();
+                          }
+                        }}
+                        ariaLabel={
+                          isMulti
+                            ? `Live size for ${selectedGutters.length} selected gutters (${unit})`
+                            : `Live size for ${activeEditingGutter.label} (${unit})`
+                        }
+                        onCommitMm={updateSelectedGuttersMm}
+                        className="w-full bg-[#0B0F17] border border-cyan-500/50 rounded-lg px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-100 text-center focus:outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => adjustSelectedGuttersByDeltaMm(stepMm)}
+                      title={isMulti ? 'Increase all selected gutters' : 'Increase gutter'}
+                      aria-label={isMulti ? 'Increase all selected gutters' : 'Increase gutter'}
+                      className="p-1.5 rounded-lg bg-[#0B0F17] border border-slate-800 text-slate-300 hover:text-white cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="text-[11px] font-mono text-slate-400 shrink-0">{unit}</span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => updateSelectedGuttersMm(0)}
+                      className="px-2.5 py-1 rounded-md bg-[#0B0F17] border border-slate-800 text-[11px] font-medium text-slate-300 hover:text-cyan-300 cursor-pointer whitespace-nowrap"
+                    >
+                      Zero (0)
+                    </button>
+                    <div className="flex items-center gap-1.5">
+                      {anySelectedCustom && (
+                        <button
+                          type="button"
+                          onClick={resetSelectedGutters}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#0B0F17] border border-amber-500/40 text-[11px] font-medium text-amber-300 hover:text-amber-200 cursor-pointer whitespace-nowrap"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          Reset
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={clearGutterSelection}
+                        className="px-3 py-1 rounded-md bg-cyan-500 text-slate-950 text-[11px] font-semibold hover:bg-cyan-400 cursor-pointer whitespace-nowrap"
+                      >
+                        Done
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Live Hover Smart Guide Readout Strip */}
             {smartGuides && (

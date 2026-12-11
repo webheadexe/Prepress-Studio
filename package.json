@@ -1,9 +1,9 @@
 {
-  "name": "react-example",
+  "name": "fruz-prepress-studio",
   "private": true,
   "version": "1.0.0",
   "description": "Commercial prepress CTP gang-up imposition and production calculator.",
-  "author": "ChromaPress",
+  "author": "Fruz Prepress Studio",
   "main": "electron/main.cjs",
   "type": "module",
   "scripts": {

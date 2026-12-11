@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { fromMm, toMm } from '../lib/calculatorEngine';
 import { UnitSystem } from '../types/prepress';
 
@@ -14,6 +14,8 @@ interface DimensionInputProps {
   ariaLabel?: string;
   title?: string;
   placeholder?: string;
+  autoFocus?: boolean;
+  onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
 }
 
 function formatForUnit(mm: number, unit: UnitSystem, decimals?: number): string {
@@ -33,7 +35,10 @@ export const DimensionInput: React.FC<DimensionInputProps> = ({
   ariaLabel,
   title,
   placeholder,
+  autoFocus = false,
+  onKeyDown,
 }) => {
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const [focused, setFocused] = useState(false);
   const [draft, setDraft] = useState(() => formatForUnit(valueMm, unit, decimals));
 
@@ -43,8 +48,16 @@ export const DimensionInput: React.FC<DimensionInputProps> = ({
     }
   }, [valueMm, unit, decimals, focused]);
 
+  useEffect(() => {
+    if (autoFocus && inputRef.current) {
+      inputRef.current.focus();
+      inputRef.current.select();
+    }
+  }, [autoFocus]);
+
   return (
     <input
+      ref={inputRef}
       type="number"
       step={step ?? (unit === 'in' ? 0.125 : 1)}
       min={fromMm(minMm, unit)}
@@ -53,6 +66,7 @@ export const DimensionInput: React.FC<DimensionInputProps> = ({
       aria-label={ariaLabel}
       title={title}
       placeholder={placeholder}
+      onKeyDown={onKeyDown}
       onFocus={() => setFocused(true)}
       onChange={(e) => {
         const raw = e.target.value;

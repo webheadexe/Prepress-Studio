@@ -101,7 +101,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
   const handleInstallPwaClick = async () => {
     const ok = await onPromptNativeInstall();
     if (ok) {
-      onNotify('ChromaPress Prepress installed as a standalone desktop app.');
+      onNotify('Fruz Prepress Studio installed as a standalone desktop app.');
       onClose();
     }
   };
@@ -268,7 +268,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
                         setRepoInput(e.target.value);
                         if (validationError) setValidationError(null);
                       }}
-                      placeholder="owner/chromapress or https://github.com/owner/repo"
+                      placeholder="owner/Prepress-Studio or https://github.com/owner/repo"
                       className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#0B0F17] border border-slate-700 focus:border-cyan-400 focus:outline-none text-xs font-mono text-slate-100 placeholder:text-slate-500"
                     />
                     <button
@@ -533,7 +533,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
                     One-Click Desktop App Ready
                   </div>
                   <p className="text-slate-400 leading-relaxed">
-                    Install ChromaPress directly onto your{' '}
+                    Install Fruz Prepress Studio directly onto your{' '}
                     {os === 'mac' ? 'Mac Applications & Dock' : 'Windows Start Menu & Desktop'} with offline caching.
                   </p>
                   <button

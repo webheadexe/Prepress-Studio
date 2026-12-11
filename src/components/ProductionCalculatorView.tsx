@@ -83,7 +83,7 @@ export const ProductionCalculatorView: React.FC<ProductionCalculatorViewProps> =
 
   const handleExportCsv = () => {
     const rows = [
-      ['ChromaPress Production Quote'],
+      ['Fruz Prepress Studio Production Quote'],
       ['Job Name', input.jobName],
       ['Client', input.clientName || 'N/A'],
       ['Currency', activeStock.currency],

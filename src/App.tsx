@@ -215,10 +215,10 @@ function AppContent() {
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
             <div className="w-6 h-6 rounded-md bg-cyan-500 flex items-center justify-center text-slate-950 font-bold text-[11px] shrink-0">
-              CP
+              FP
             </div>
             <span className="font-semibold text-sm text-slate-100 tracking-tight whitespace-nowrap">
-              ChromaPress
+              Fruz Prepress Studio
             </span>
           </div>
           <span className="text-slate-600 hidden sm:inline" aria-hidden="true">/</span>

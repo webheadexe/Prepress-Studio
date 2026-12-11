@@ -40,7 +40,7 @@ jobs:
         run: npx electron-builder --config electron-builder.json --win --publish never
       - uses: actions/upload-artifact@v4
         with:
-          name: ChromaPress-Windows-Installer
+          name: Fruz-Prepress-Studio-Windows-Installer
           path: |
             release/*.exe
             !release/*__uninstaller.exe
@@ -68,7 +68,7 @@ jobs:
         run: npx electron-builder --config electron-builder.json --mac --publish never
       - uses: actions/upload-artifact@v4
         with:
-          name: ChromaPress-macOS-Installer
+          name: Fruz-Prepress-Studio-macOS-Installer
           path: release/*.dmg
 
   publish-release:
@@ -88,11 +88,11 @@ jobs:
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF_NAME}"
-            TITLE="ChromaPress Prepress ${TAG}"
+            TITLE="Fruz Prepress Studio ${TAG}"
             NOTES="Windows (.exe) and macOS Universal (.dmg) installers built from ${TAG}."
           else
             TAG="latest"
-            TITLE="ChromaPress Prepress (Latest)"
+            TITLE="Fruz Prepress Studio (Latest)"
             NOTES="Automated Windows (.exe) and macOS Universal (.dmg) installers built from commit ${GITHUB_SHA::7}."
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

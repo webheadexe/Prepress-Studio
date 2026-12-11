@@ -25,12 +25,14 @@ import {
   CtpBookOuts,
   CtpGangMode,
   CtpGuideToggles,
+  CtpGutterHandle,
   CtpHorizontalAlign,
   CtpMarkingStyle,
   CtpPlateLayout,
   CtpPlatePreset,
   CtpSlot,
   CtpSourcePage,
+  CtpTurnMode,
   CtpVerticalAlign,
   DesktopOrientation,
   DesktopPrinterPreset,
@@ -676,6 +678,7 @@ export interface CtpGangOptions {
   gangMode: CtpGangMode;
   bookOuts?: CtpBookOuts;
   bookBinding?: CtpBookBinding;
+  turnMode?: CtpTurnMode;
   autoRotate: boolean;
   includeColorGuide: boolean;
   markingStyle?: CtpMarkingStyle;
@@ -686,6 +689,7 @@ export interface CtpGangOptions {
   desktopSheetLabel?: string;
   desktopOrientation?: DesktopOrientation;
   autoScaleDown?: boolean;
+  customGuttersMm?: Record<string, number>;
 }
 
 /**
@@ -832,6 +836,32 @@ export function computeCtpGangLayout(
   const packBottom = safeBottom + bleedOverhangMm;
   const printableH = Math.max(20, safeBottom - printableTop);
 
+  const defaultGutterMm = Math.max(0, opts.gutterMm || 0);
+  const customGutters = opts.customGuttersMm || {};
+  const colGutterKey = (plateNum: number, rowIdx: number, colGapIdx: number) =>
+    `${plateNum}:x:${rowIdx}:${colGapIdx}`;
+  const rowGutterKey = (plateNum: number, rowGapIdx: number) =>
+    `${plateNum}:y:${rowGapIdx}`;
+  const getColGutter = (plateNum: number, rowIdx: number, colGapIdx: number) => {
+    const raw = customGutters[colGutterKey(plateNum, rowIdx, colGapIdx)];
+    return typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, raw) : defaultGutterMm;
+  };
+  const isColGutterCustom = (plateNum: number, rowIdx: number, colGapIdx: number) =>
+    Object.prototype.hasOwnProperty.call(customGutters, colGutterKey(plateNum, rowIdx, colGapIdx));
+  const getRowGutter = (plateNum: number, rowGapIdx: number) => {
+    const raw = customGutters[rowGutterKey(plateNum, rowGapIdx)];
+    return typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, raw) : defaultGutterMm;
+  };
+  const isRowGutterCustom = (plateNum: number, rowGapIdx: number) =>
+    Object.prototype.hasOwnProperty.call(customGutters, rowGutterKey(plateNum, rowGapIdx));
+
+  const turnMode: CtpTurnMode = opts.turnMode || 'sheetwise';
+  const mirrorTurnRotation = (rot: 0 | 90 | 180 | 270): 0 | 90 | 180 | 270 => {
+    if (rot === 90) return 270;
+    if (rot === 270) return 90;
+    return rot;
+  };
+
   const active = sourcePages.filter((p) => p.included);
   if (active.length === 0) {
     return [
@@ -839,6 +869,7 @@ export function computeCtpGangLayout(
         plateNumber: 1,
         totalPlates: 1,
         targetMode: opts.targetMode,
+        turnMode,
         plateWidthMm: containerW,
         plateHeightMm: containerH,
         gripperMm: containerGripper,
@@ -849,7 +880,7 @@ export function computeCtpGangLayout(
         paperYmm,
         paperGripperMm: paperGripper,
         paperMarginMm: paperMargin,
-        gutterMm: Math.max(0, opts.gutterMm || 0),
+        gutterMm: defaultGutterMm,
         gripperSpacingMm: effectiveGripperSpacing,
         bleedOverlapToGripper: Boolean(opts.bleedOverlapToGripper),
         activeGripperLineYmm: rawPrintableBottom,
@@ -859,6 +890,7 @@ export function computeCtpGangLayout(
         utilizationPct: 0,
         paperUtilizationPct: 0,
         slots: [],
+        gutters: [],
       },
     ];
   }
@@ -890,12 +922,342 @@ export function computeCtpGangLayout(
       row: number;
       col: number;
       pageNum: number;
-      extraRot: 0 | 180;
+      extraRot: 0 | 90 | 180 | 270;
     }
     interface BookFormSpec {
       formLabel: string;
-      side: 'front' | 'back';
+      side: 'front' | 'back' | 'work-and-turn';
       cells: BookCellSpec[];
+    }
+
+    const computeBookFit = (
+      cols: number,
+      rows: number,
+      w: number,
+      h: number,
+    ): { scale: number; bleed: number } => {
+      const availWForCells = Math.max(12, printableW - (cols - 1) * opts.gutterMm);
+      const availHForCells = Math.max(
+        12,
+        printableH + bleedOverhangMm - (rows - 1) * opts.gutterMm,
+      );
+      const availTrimW = availWForCells - cols * opts.bleedMm * 2;
+      const availTrimH = availHForCells - rows * opts.bleedMm * 2;
+      if (availTrimW >= 12 && availTrimH >= 12) {
+        const s = Math.min(1, availTrimW / Math.max(1, cols * w), availTrimH / Math.max(1, rows * h));
+        return { scale: s, bleed: opts.bleedMm };
+      }
+      const s = Math.min(
+        1,
+        availWForCells / Math.max(1, cols * (w + opts.bleedMm * 2)),
+        availHForCells / Math.max(1, rows * (h + opts.bleedMm * 2)),
+      );
+      return { scale: s, bleed: opts.bleedMm * s };
+    };
+
+    const plateArea = containerW * containerH;
+    const paperArea = paperW * paperH;
+    let slotCounter = 0;
+
+    if (turnMode === 'work-and-turn') {
+      const wtForms: BookFormSpec[] = [];
+      let baseCols = 4;
+      let baseRows = bookOuts === '4-out' ? 2 : 1;
+      let useRotated2x2 = false;
+
+      if (bookOuts === '2-out') {
+        const sheets = totalPadded / 4;
+        const cellW4 = refW + opts.bleedMm * 2;
+        const cellH4 = refH + opts.bleedMm * 2;
+        const fits4x1 =
+          4 * cellW4 + 3 * opts.gutterMm <= printableW + 0.01 &&
+          cellH4 <= printableH + bleedOverhangMm + 0.01;
+
+        const cellW2 = refH + opts.bleedMm * 2;
+        const cellH2 = refW + opts.bleedMm * 2;
+        const fits2x2 =
+          2 * cellW2 + opts.gutterMm <= printableW + 0.01 &&
+          2 * cellH2 + opts.gutterMm <= printableH + bleedOverhangMm + 0.01;
+
+        const fit4x1 = computeBookFit(4, 1, refW, refH);
+        const fit2x2 = computeBookFit(2, 2, refH, refW);
+        useRotated2x2 =
+          !fits4x1 &&
+          Boolean(opts.autoRotate) &&
+          (fits2x2 || (Boolean(opts.autoScaleDown) && fit2x2.scale > fit4x1.scale + 0.001));
+
+        if (useRotated2x2) {
+          baseCols = 2;
+          baseRows = 2;
+        }
+
+        for (let s = 0; s < sheets; s++) {
+          const b = s * 4;
+          const pA = bookBinding === 'signature' ? b + 4 : totalPadded - 2 * s;
+          const pB = bookBinding === 'signature' ? b + 1 : 2 * s + 1;
+          const pC = bookBinding === 'signature' ? b + 2 : 2 * s + 2;
+          const pD = bookBinding === 'signature' ? b + 3 : totalPadded - 2 * s - 1;
+          const prefix = bookBinding === 'signature' ? `Sig ${s + 1}` : `Sheet ${s + 1}`;
+          wtForms.push({
+            formLabel: `${prefix} · Work & Turn · 2-Out`,
+            side: 'work-and-turn',
+            cells: useRotated2x2
+              ? [
+                  { row: 0, col: 0, pageNum: pA, extraRot: 90 },
+                  { row: 0, col: 1, pageNum: pD, extraRot: 270 },
+                  { row: 1, col: 0, pageNum: pB, extraRot: 90 },
+                  { row: 1, col: 1, pageNum: pC, extraRot: 270 },
+                ]
+              : [
+                  { row: 0, col: 0, pageNum: pA, extraRot: 0 },
+                  { row: 0, col: 1, pageNum: pB, extraRot: 0 },
+                  { row: 0, col: 2, pageNum: pC, extraRot: 0 },
+                  { row: 0, col: 3, pageNum: pD, extraRot: 0 },
+                ],
+          });
+        }
+      } else {
+        const sheets = totalPadded / 8;
+        for (let s = 0; s < sheets; s++) {
+          if (bookBinding === 'signature') {
+            const b = s * 8;
+            wtForms.push({
+              formLabel: `Sig ${s + 1} · Work & Turn · 4-Out`,
+              side: 'work-and-turn',
+              cells: [
+                { row: 0, col: 0, pageNum: b + 5, extraRot: 180 },
+                { row: 0, col: 1, pageNum: b + 4, extraRot: 180 },
+                { row: 0, col: 2, pageNum: b + 3, extraRot: 180 },
+                { row: 0, col: 3, pageNum: b + 6, extraRot: 180 },
+                { row: 1, col: 0, pageNum: b + 8, extraRot: 0 },
+                { row: 1, col: 1, pageNum: b + 1, extraRot: 0 },
+                { row: 1, col: 2, pageNum: b + 2, extraRot: 0 },
+                { row: 1, col: 3, pageNum: b + 7, extraRot: 0 },
+              ],
+            });
+          } else {
+            wtForms.push({
+              formLabel: `Sheet ${s + 1} · Work & Turn · 4-Out`,
+              side: 'work-and-turn',
+              cells: [
+                { row: 0, col: 0, pageNum: totalPadded - 4 * s, extraRot: 0 },
+                { row: 0, col: 1, pageNum: 4 * s + 1, extraRot: 0 },
+                { row: 0, col: 2, pageNum: 4 * s + 2, extraRot: 0 },
+                { row: 0, col: 3, pageNum: totalPadded - 4 * s - 1, extraRot: 0 },
+                { row: 1, col: 0, pageNum: totalPadded - 4 * s - 2, extraRot: 0 },
+                { row: 1, col: 1, pageNum: 4 * s + 3, extraRot: 0 },
+                { row: 1, col: 2, pageNum: 4 * s + 4, extraRot: 0 },
+                { row: 1, col: 3, pageNum: totalPadded - 4 * s - 3, extraRot: 0 },
+              ],
+            });
+          }
+        }
+      }
+
+      const itemW = useRotated2x2 ? refH : refW;
+      const itemH = useRotated2x2 ? refW : refH;
+      const cellW0 = itemW + opts.bleedMm * 2;
+      const cellH0 = itemH + opts.bleedMm * 2;
+      const fitsWT =
+        baseCols * cellW0 + (baseCols - 1) * opts.gutterMm <= printableW + 0.01 &&
+        baseRows * cellH0 + (baseRows - 1) * opts.gutterMm <= printableH + bleedOverhangMm + 0.01;
+      const wtFit =
+        !fitsWT && Boolean(opts.autoScaleDown)
+          ? computeBookFit(baseCols, baseRows, itemW, itemH)
+          : { scale: 1, bleed: opts.bleedMm };
+      const wtScale = wtFit.scale;
+      const wtBleed = wtFit.bleed;
+
+      return wtForms.map((form, fIdx) => {
+        const plateNum = fIdx + 1;
+        const slotW = itemW * wtScale;
+        const slotH = itemH * wtScale;
+        const cellW = slotW + wtBleed * 2;
+        const cellH = slotH + wtBleed * 2;
+
+        const rowColOffsets: number[][] = [];
+        const rowWidths: number[] = [];
+        const rowStartX: number[] = [];
+        for (let r = 0; r < baseRows; r++) {
+          const offsets: number[] = [0];
+          let totalRowGap = 0;
+          for (let c = 0; c < baseCols - 1; c++) {
+            const g = getColGutter(plateNum, r, c);
+            totalRowGap += g;
+            offsets.push(offsets[c] + cellW + g);
+          }
+          const rW = baseCols * cellW + totalRowGap;
+          const freeW = Math.max(0, printableW - rW);
+          // Center around sheet turn axis when center aligned, or follow explicit alignment
+          const rStartX =
+            printableLeft +
+            (opts.horizontalAlign === 'center'
+              ? freeW / 2
+              : opts.horizontalAlign === 'right'
+                ? freeW
+                : 0);
+          rowColOffsets.push(offsets);
+          rowWidths.push(rW);
+          rowStartX.push(rStartX);
+        }
+
+        const rowYOffsets: number[] = [0];
+        let totalColGap = 0;
+        for (let r = 0; r < baseRows - 1; r++) {
+          const rg = getRowGutter(plateNum, r);
+          totalColGap += rg;
+          rowYOffsets.push(rowYOffsets[r] + cellH + rg);
+        }
+
+        const blockTrimAndTopBleedH = baseRows * cellH + totalColGap;
+        const blockRefH = opts.bleedOverlapToGripper
+          ? blockTrimAndTopBleedH - wtBleed
+          : blockTrimAndTopBleedH;
+        const freeH = Math.max(0, printableH - blockRefH);
+        const startY =
+          printableTop +
+          (opts.verticalAlign === 'gripper'
+            ? freeH
+            : opts.verticalAlign === 'center'
+              ? freeH / 2
+              : 0);
+
+        const gridSlotMap = new Map<string, CtpSlot>();
+        const slots: CtpSlot[] = form.cells.map((cell) => {
+          const src = getBookPage(cell.pageNum);
+          const totalRot = ((src.rotationDeg + cell.extraRot) % 360) as 0 | 90 | 180 | 270;
+          const cellLeft = rowStartX[cell.row] + rowColOffsets[cell.row][cell.col];
+          const cellTop = startY + rowYOffsets[cell.row];
+          const placed: CtpSlot = {
+            slotIndex: ++slotCounter,
+            sourcePage: src,
+            xMm: cellLeft + wtBleed,
+            yMm: cellTop + wtBleed,
+            widthMm: slotW,
+            heightMm: slotH,
+            bleedMm: wtBleed,
+            rotationDeg: totalRot,
+            bookPageNumber: cell.pageNum,
+            isBlank: Boolean(src.isBlankPad),
+            imageScale: wtScale < 0.999 ? wtScale : undefined,
+          };
+          gridSlotMap.set(`${cell.row}:${cell.col}`, placed);
+          return placed;
+        });
+
+        const gutters: CtpGutterHandle[] = [];
+        const midColGapIdx = Math.floor(baseCols / 2) - 1;
+        for (let r = 0; r < baseRows; r++) {
+          const rowFreeW = Math.max(0, printableW - rowWidths[r]);
+          for (let c = 0; c < baseCols - 1; c++) {
+            const leftSlot = gridSlotMap.get(`${r}:${c}`);
+            const rightSlot = gridSlotMap.get(`${r}:${c + 1}`);
+            if (!leftSlot || !rightSlot) continue;
+            const xMm = leftSlot.xMm + leftSlot.widthMm + leftSlot.bleedMm;
+            const widthMm = Math.max(0, rightSlot.xMm - rightSlot.bleedMm - xMm);
+            const yMm = Math.min(leftSlot.yMm, rightSlot.yMm);
+            const heightMm =
+              Math.max(leftSlot.yMm + leftSlot.heightMm, rightSlot.yMm + rightSlot.heightMm) - yMm;
+            const isTurnGap = c === midColGapIdx;
+            gutters.push({
+              id: colGutterKey(plateNum, r, c),
+              label:
+                baseRows > 1
+                  ? `Row ${r + 1} · ${isTurnGap ? 'Turn Gap' : `Col Gap ${c + 1}`}`
+                  : isTurnGap
+                    ? 'Center Turn Gap'
+                    : `Col Gap ${c + 1}`,
+              axis: 'x',
+              plateNumber: plateNum,
+              rowIndex: r,
+              colIndex: c,
+              xMm,
+              yMm,
+              widthMm,
+              heightMm,
+              sizeMm: Number(widthMm.toFixed(3)),
+              isCustom: isColGutterCustom(plateNum, r, c),
+              maxFitMm: Number((widthMm + rowFreeW).toFixed(2)),
+            });
+          }
+        }
+        for (let r = 0; r < baseRows - 1; r++) {
+          const topSlots: CtpSlot[] = [];
+          const botSlots: CtpSlot[] = [];
+          for (let c = 0; c < baseCols; c++) {
+            const ts = gridSlotMap.get(`${r}:${c}`);
+            const bs = gridSlotMap.get(`${r + 1}:${c}`);
+            if (ts) topSlots.push(ts);
+            if (bs) botSlots.push(bs);
+          }
+          if (topSlots.length === 0 || botSlots.length === 0) continue;
+          const topEdge = Math.max(...topSlots.map((s) => s.yMm + s.heightMm + s.bleedMm));
+          const botEdge = Math.min(...botSlots.map((s) => s.yMm - s.bleedMm));
+          const heightMm = Math.max(0, botEdge - topEdge);
+          const minX = Math.min(...topSlots.map((s) => s.xMm), ...botSlots.map((s) => s.xMm));
+          const maxX = Math.max(
+            ...topSlots.map((s) => s.xMm + s.widthMm),
+            ...botSlots.map((s) => s.xMm + s.widthMm),
+          );
+          gutters.push({
+            id: rowGutterKey(plateNum, r),
+            label: `Row Gap ${r + 1}`,
+            axis: 'y',
+            plateNumber: plateNum,
+            rowIndex: r,
+            colIndex: 0,
+            xMm: minX,
+            yMm: topEdge,
+            widthMm: Math.max(0, maxX - minX),
+            heightMm,
+            sizeMm: Number(heightMm.toFixed(3)),
+            isCustom: isRowGutterCustom(plateNum, r),
+            maxFitMm: Number((heightMm + freeH).toFixed(2)),
+          });
+        }
+
+        const firstTurnLeft = gridSlotMap.get(`0:${midColGapIdx}`);
+        const firstTurnRight = gridSlotMap.get(`0:${midColGapIdx + 1}`);
+        const axisX =
+          firstTurnLeft && firstTurnRight
+            ? (firstTurnLeft.xMm +
+                firstTurnLeft.widthMm +
+                firstTurnLeft.bleedMm +
+                (firstTurnRight.xMm - firstTurnRight.bleedMm)) /
+              2
+            : printableLeft + printableW / 2;
+
+        const usedArea = slots.reduce((sum, s) => sum + s.widthMm * s.heightMm, 0);
+        return {
+          plateNumber: plateNum,
+          totalPlates: wtForms.length,
+          formLabel: form.formLabel,
+          targetMode: opts.targetMode,
+          turnMode: 'work-and-turn',
+          workAndTurnAxisXmm: axisX,
+          plateWidthMm: containerW,
+          plateHeightMm: containerH,
+          gripperMm: containerGripper,
+          marginMm: containerMargin,
+          paperWidthMm: paperW,
+          paperHeightMm: paperH,
+          paperXmm,
+          paperYmm,
+          paperGripperMm: paperGripper,
+          paperMarginMm: paperMargin,
+          gutterMm: defaultGutterMm,
+          gripperSpacingMm: effectiveGripperSpacing,
+          bleedOverlapToGripper: Boolean(opts.bleedOverlapToGripper),
+          activeGripperLineYmm: rawPrintableBottom,
+          horizontalAlign: opts.horizontalAlign,
+          verticalAlign: opts.verticalAlign,
+          colorBarHeightMm: markBandMinMm,
+          utilizationPct: plateArea > 0 ? Math.min(100, (usedArea / plateArea) * 100) : 0,
+          paperUtilizationPct: paperArea > 0 ? Math.min(100, (usedArea / paperArea) * 100) : 0,
+          slots,
+          gutters,
+        };
+      });
     }
 
     const forms: BookFormSpec[] = [];
@@ -1010,31 +1372,6 @@ export function computeCtpGangLayout(
     const fitsRotated =
       totalW90 <= printableW + 0.01 && totalH90 <= printableH + bleedOverhangMm + 0.01;
 
-    const computeBookFit = (
-      cols: number,
-      rows: number,
-      w: number,
-      h: number,
-    ): { scale: number; bleed: number } => {
-      const availWForCells = Math.max(12, printableW - (cols - 1) * opts.gutterMm);
-      const availHForCells = Math.max(
-        12,
-        printableH + bleedOverhangMm - (rows - 1) * opts.gutterMm,
-      );
-      const availTrimW = availWForCells - cols * opts.bleedMm * 2;
-      const availTrimH = availHForCells - rows * opts.bleedMm * 2;
-      if (availTrimW >= 12 && availTrimH >= 12) {
-        const s = Math.min(1, availTrimW / Math.max(1, cols * w), availTrimH / Math.max(1, rows * h));
-        return { scale: s, bleed: opts.bleedMm };
-      }
-      const s = Math.min(
-        1,
-        availWForCells / Math.max(1, cols * (w + opts.bleedMm * 2)),
-        availHForCells / Math.max(1, rows * (h + opts.bleedMm * 2)),
-      );
-      return { scale: s, bleed: opts.bleedMm * s };
-    };
-
     const fit0 = computeBookFit(baseCols, baseRows, refW, refH);
     const fit90 = computeBookFit(cols90, rows90, refH, refW);
     const needBookScale = !fitsUnrotated && !fitsRotated && Boolean(opts.autoScaleDown);
@@ -1050,32 +1387,54 @@ export function computeCtpGangLayout(
     const bookScale = chosenBookFit.scale;
     const effectiveBookBleed = chosenBookFit.bleed;
 
-    const plateArea = containerW * containerH;
-    const paperArea = paperW * paperH;
-    let slotCounter = 0;
-
     return forms.map((form, fIdx) => {
+      const plateNum = fIdx + 1;
       const gridCols = rotateSpread ? cols90 : baseCols;
       const gridRows = rotateSpread ? rows90 : baseRows;
       const slotW = (rotateSpread ? refH : refW) * bookScale;
       const slotH = (rotateSpread ? refW : refH) * bookScale;
       const cellW = slotW + effectiveBookBleed * 2;
       const cellH = slotH + effectiveBookBleed * 2;
-      const blockW = gridCols * cellW + (gridCols - 1) * opts.gutterMm;
-      const blockTrimAndTopBleedH = gridRows * cellH + (gridRows - 1) * opts.gutterMm;
+
+      const rowColOffsets: number[][] = [];
+      const rowWidths: number[] = [];
+      const rowStartX: number[] = [];
+      for (let r = 0; r < gridRows; r++) {
+        const offsets: number[] = [0];
+        let totalRowGap = 0;
+        for (let c = 0; c < gridCols - 1; c++) {
+          const g = getColGutter(plateNum, r, c);
+          totalRowGap += g;
+          offsets.push(offsets[c] + cellW + g);
+        }
+        const rW = gridCols * cellW + totalRowGap;
+        const freeW = Math.max(0, printableW - rW);
+        const rStartX =
+          printableLeft +
+          (opts.horizontalAlign === 'center'
+            ? freeW / 2
+            : opts.horizontalAlign === 'right'
+              ? freeW
+              : 0);
+        rowColOffsets.push(offsets);
+        rowWidths.push(rW);
+        rowStartX.push(rStartX);
+      }
+
+      const rowYOffsets: number[] = [0];
+      let totalColGap = 0;
+      for (let r = 0; r < gridRows - 1; r++) {
+        const rg = getRowGutter(plateNum, r);
+        totalColGap += rg;
+        rowYOffsets.push(rowYOffsets[r] + cellH + rg);
+      }
+
+      const blockTrimAndTopBleedH = gridRows * cellH + totalColGap;
       const blockRefH = opts.bleedOverlapToGripper
         ? blockTrimAndTopBleedH - effectiveBookBleed
         : blockTrimAndTopBleedH;
 
-      const freeW = Math.max(0, printableW - blockW);
       const freeH = Math.max(0, printableH - blockRefH);
-      const startX =
-        printableLeft +
-        (opts.horizontalAlign === 'center'
-          ? freeW / 2
-          : opts.horizontalAlign === 'right'
-            ? freeW
-            : 0);
       const startY =
         printableTop +
         (opts.verticalAlign === 'gripper'
@@ -1084,6 +1443,7 @@ export function computeCtpGangLayout(
             ? freeH / 2
             : 0);
 
+      const gridSlotMap = new Map<string, CtpSlot>();
       const slots: CtpSlot[] = form.cells.map((cell) => {
         const src = getBookPage(cell.pageNum);
         let mappedRow = cell.row;
@@ -1110,10 +1470,10 @@ export function computeCtpGangLayout(
           | 180
           | 270;
 
-        const cellLeft = startX + mappedCol * (cellW + opts.gutterMm);
-        const cellTop = startY + mappedRow * (cellH + opts.gutterMm);
+        const cellLeft = rowStartX[mappedRow] + rowColOffsets[mappedRow][mappedCol];
+        const cellTop = startY + rowYOffsets[mappedRow];
 
-        return {
+        const placed: CtpSlot = {
           slotIndex: ++slotCounter,
           sourcePage: src,
           xMm: cellLeft + effectiveBookBleed,
@@ -1126,14 +1486,81 @@ export function computeCtpGangLayout(
           isBlank: Boolean(src.isBlankPad),
           imageScale: bookScale < 0.999 ? bookScale : undefined,
         };
+        gridSlotMap.set(`${mappedRow}:${mappedCol}`, placed);
+        return placed;
       });
+
+      const gutters: CtpGutterHandle[] = [];
+      for (let r = 0; r < gridRows; r++) {
+        const rowFreeW = Math.max(0, printableW - rowWidths[r]);
+        for (let c = 0; c < gridCols - 1; c++) {
+          const leftSlot = gridSlotMap.get(`${r}:${c}`);
+          const rightSlot = gridSlotMap.get(`${r}:${c + 1}`);
+          if (!leftSlot || !rightSlot) continue;
+          const xMm = leftSlot.xMm + leftSlot.widthMm + leftSlot.bleedMm;
+          const widthMm = Math.max(0, rightSlot.xMm - rightSlot.bleedMm - xMm);
+          const yMm = Math.min(leftSlot.yMm, rightSlot.yMm);
+          const heightMm =
+            Math.max(leftSlot.yMm + leftSlot.heightMm, rightSlot.yMm + rightSlot.heightMm) - yMm;
+          gutters.push({
+            id: colGutterKey(plateNum, r, c),
+            label: gridRows > 1 ? `Row ${r + 1} · Col Gap ${c + 1}` : `Col Gap ${c + 1}`,
+            axis: 'x',
+            plateNumber: plateNum,
+            rowIndex: r,
+            colIndex: c,
+            xMm,
+            yMm,
+            widthMm,
+            heightMm,
+            sizeMm: Number(widthMm.toFixed(3)),
+            isCustom: isColGutterCustom(plateNum, r, c),
+            maxFitMm: Number((widthMm + rowFreeW).toFixed(2)),
+          });
+        }
+      }
+      for (let r = 0; r < gridRows - 1; r++) {
+        const topSlots: CtpSlot[] = [];
+        const botSlots: CtpSlot[] = [];
+        for (let c = 0; c < gridCols; c++) {
+          const ts = gridSlotMap.get(`${r}:${c}`);
+          const bs = gridSlotMap.get(`${r + 1}:${c}`);
+          if (ts) topSlots.push(ts);
+          if (bs) botSlots.push(bs);
+        }
+        if (topSlots.length === 0 || botSlots.length === 0) continue;
+        const topEdge = Math.max(...topSlots.map((s) => s.yMm + s.heightMm + s.bleedMm));
+        const botEdge = Math.min(...botSlots.map((s) => s.yMm - s.bleedMm));
+        const heightMm = Math.max(0, botEdge - topEdge);
+        const minX = Math.min(...topSlots.map((s) => s.xMm), ...botSlots.map((s) => s.xMm));
+        const maxX = Math.max(
+          ...topSlots.map((s) => s.xMm + s.widthMm),
+          ...botSlots.map((s) => s.xMm + s.widthMm),
+        );
+        gutters.push({
+          id: rowGutterKey(plateNum, r),
+          label: `Row Gap ${r + 1}`,
+          axis: 'y',
+          plateNumber: plateNum,
+          rowIndex: r,
+          colIndex: 0,
+          xMm: minX,
+          yMm: topEdge,
+          widthMm: Math.max(0, maxX - minX),
+          heightMm,
+          sizeMm: Number(heightMm.toFixed(3)),
+          isCustom: isRowGutterCustom(plateNum, r),
+          maxFitMm: Number((heightMm + freeH).toFixed(2)),
+        });
+      }
 
       const usedArea = slots.reduce((sum, s) => sum + s.widthMm * s.heightMm, 0);
       return {
-        plateNumber: fIdx + 1,
+        plateNumber: plateNum,
         totalPlates: forms.length,
         formLabel: form.formLabel,
         targetMode: opts.targetMode,
+        turnMode: 'sheetwise',
         plateWidthMm: containerW,
         plateHeightMm: containerH,
         gripperMm: containerGripper,
@@ -1144,7 +1571,7 @@ export function computeCtpGangLayout(
         paperYmm,
         paperGripperMm: paperGripper,
         paperMarginMm: paperMargin,
-        gutterMm: Math.max(0, opts.gutterMm || 0),
+        gutterMm: defaultGutterMm,
         gripperSpacingMm: effectiveGripperSpacing,
         bleedOverlapToGripper: Boolean(opts.bleedOverlapToGripper),
         activeGripperLineYmm: rawPrintableBottom,
@@ -1154,6 +1581,397 @@ export function computeCtpGangLayout(
         utilizationPct: plateArea > 0 ? Math.min(100, (usedArea / plateArea) * 100) : 0,
         paperUtilizationPct: paperArea > 0 ? Math.min(100, (usedArea / paperArea) * 100) : 0,
         slots,
+        gutters,
+      };
+    });
+  }
+
+  // Work & Turn Layout for Auto / Step-Repeat / Sequential (Front left half mirrored to Back right half)
+  if (turnMode === 'work-and-turn') {
+    const centerAxisX = printableLeft + printableW / 2;
+    const halfPrintableW = Math.max(10, (printableW - defaultGutterMm) / 2);
+
+    interface WtPair {
+      front: CtpSourcePage;
+      back: CtpSourcePage;
+    }
+    const pairQueue: WtPair[] = [];
+
+    if (opts.gangMode === 'step-repeat') {
+      const frontTarget = active.find((p) => p.id === opts.stepRepeatPageId) || active[0];
+      const backTarget = active.find((p) => p.id !== frontTarget.id) || frontTarget;
+      const rotW0 =
+        frontTarget.rotationDeg === 90 || frontTarget.rotationDeg === 270
+          ? frontTarget.heightMm
+          : frontTarget.widthMm;
+      const rotH0 =
+        frontTarget.rotationDeg === 90 || frontTarget.rotationDeg === 270
+          ? frontTarget.widthMm
+          : frontTarget.heightMm;
+
+      const cellW0 = rotW0 + opts.bleedMm * 2;
+      const cellH0 = rotH0 + opts.bleedMm * 2;
+      const cols0 =
+        cellW0 <= halfPrintableW + 0.01
+          ? Math.floor((halfPrintableW + defaultGutterMm) / (cellW0 + defaultGutterMm))
+          : 0;
+      const rows0 =
+        cellH0 - bleedOverhangMm <= printableH + 0.01
+          ? Math.floor((printableH + bleedOverhangMm + defaultGutterMm) / (cellH0 + defaultGutterMm))
+          : 0;
+
+      const cellW90 = rotH0 + opts.bleedMm * 2;
+      const cellH90 = rotW0 + opts.bleedMm * 2;
+      const cols90 =
+        cellW90 <= halfPrintableW + 0.01
+          ? Math.floor((halfPrintableW + defaultGutterMm) / (cellW90 + defaultGutterMm))
+          : 0;
+      const rows90 =
+        cellH90 - bleedOverhangMm <= printableH + 0.01
+          ? Math.floor((printableH + bleedOverhangMm + defaultGutterMm) / (cellH90 + defaultGutterMm))
+          : 0;
+
+      const useRot = opts.autoRotate && cols90 * rows90 > cols0 * rows0;
+      const totalHalfFit = Math.max(1, useRot ? cols90 * rows90 : cols0 * rows0);
+      const effectiveFront: CtpSourcePage = useRot
+        ? {
+            ...frontTarget,
+            rotationDeg: ((frontTarget.rotationDeg + 90) % 360) as 0 | 90 | 180 | 270,
+          }
+        : frontTarget;
+      for (let i = 0; i < totalHalfFit; i++) {
+        pairQueue.push({ front: effectiveFront, back: backTarget });
+      }
+    } else if (opts.gangMode === 'sequential') {
+      for (let i = 0; i < active.length; i += 2) {
+        const front = active[i];
+        const back =
+          active[i + 1] ||
+          (active.length === 1
+            ? active[0]
+            : buildBlankPadPage(i + 2, front.widthMm, front.heightMm, opts.bleedMm));
+        pairQueue.push({ front, back });
+      }
+    } else {
+      for (let i = 0; i < active.length; i += 2) {
+        const front = active[i];
+        const back =
+          active[i + 1] ||
+          (active.length === 1
+            ? active[0]
+            : buildBlankPadPage(i + 2, front.widthMm, front.heightMm, opts.bleedMm));
+        const count = Math.max(
+          1,
+          Math.min(200, Math.round(Math.max(front.copies || 1, active[i + 1]?.copies || 1))),
+        );
+        for (let c = 0; c < count; c++) {
+          pairQueue.push({ front, back });
+        }
+      }
+    }
+
+    const wtPlates: Array<{ front: CtpSlot; backSource: CtpSourcePage; rowIndex: number }[]> = [[]];
+    let curPlateIdx = 0;
+    let curRowIdx = 0;
+    let curColIdx = 0;
+    let cursorX = printableLeft;
+    let cursorY = printableTop;
+    let rowHeight = 0;
+    let slotCounter = 0;
+
+    const getHalfPlacedDims = (
+      p: CtpSourcePage,
+      atX: number,
+    ): { w: number; h: number; bleed: number; rot: 0 | 90 | 180 | 270; imageScale?: number } => {
+      const baseW = p.rotationDeg === 90 || p.rotationDeg === 270 ? p.heightMm : p.widthMm;
+      const baseH = p.rotationDeg === 90 || p.rotationDeg === 270 ? p.widthMm : p.heightMm;
+      const maxSlotW = halfPrintableW - opts.bleedMm * 2;
+      const maxSlotH = printableH + bleedOverhangMm - opts.bleedMm * 2;
+      const fitsHalf0 = baseW <= maxSlotW + 0.01 && baseH <= maxSlotH + 0.01;
+      const fitsHalf90 = baseH <= maxSlotW + 0.01 && baseW <= maxSlotH + 0.01;
+
+      if (!fitsHalf0 && !(opts.autoRotate && fitsHalf90) && opts.autoScaleDown) {
+        const computeFit = (iw: number, ih: number) => {
+          if (maxSlotW >= 12 && maxSlotH >= 12) {
+            const s = Math.min(1, maxSlotW / Math.max(1, iw), maxSlotH / Math.max(1, ih));
+            return { s, bleed: opts.bleedMm };
+          }
+          const s = Math.min(
+            1,
+            Math.max(10, halfPrintableW) / Math.max(1, iw + opts.bleedMm * 2),
+            Math.max(10, printableH + bleedOverhangMm) / Math.max(1, ih + opts.bleedMm * 2),
+          );
+          return { s, bleed: opts.bleedMm * s };
+        };
+        const f0 = computeFit(baseW, baseH);
+        const f90 = computeFit(baseH, baseW);
+        if (opts.autoRotate && f90.s > f0.s + 0.001) {
+          return {
+            w: baseH * f90.s,
+            h: baseW * f90.s,
+            bleed: f90.bleed,
+            rot: ((p.rotationDeg + 90) % 360) as 0 | 90 | 180 | 270,
+            imageScale: f90.s < 0.999 ? f90.s : undefined,
+          };
+        }
+        return {
+          w: baseW * f0.s,
+          h: baseH * f0.s,
+          bleed: f0.bleed,
+          rot: p.rotationDeg,
+          imageScale: f0.s < 0.999 ? f0.s : undefined,
+        };
+      }
+
+      if (!opts.autoRotate || opts.gangMode === 'step-repeat') {
+        return { w: baseW, h: baseH, bleed: opts.bleedMm, rot: p.rotationDeg };
+      }
+      const fitsNormalInRow = atX + baseW + opts.bleedMm * 2 <= printableLeft + halfPrintableW + 0.01;
+      const fitsRotInRow = atX + baseH + opts.bleedMm * 2 <= printableLeft + halfPrintableW + 0.01;
+      if (!fitsNormalInRow && fitsRotInRow && baseW <= printableH + bleedOverhangMm) {
+        return {
+          w: baseH,
+          h: baseW,
+          bleed: opts.bleedMm,
+          rot: ((p.rotationDeg + 90) % 360) as 0 | 90 | 180 | 270,
+        };
+      }
+      return { w: baseW, h: baseH, bleed: opts.bleedMm, rot: p.rotationDeg };
+    };
+
+    for (const pair of pairQueue) {
+      const prevColGap = curColIdx > 0 ? getColGutter(curPlateIdx + 1, curRowIdx, curColIdx - 1) : 0;
+      let placeX = curColIdx === 0 ? printableLeft : cursorX + prevColGap;
+      let { w, h, bleed: itemBleed, rot, imageScale } = getHalfPlacedDims(pair.front, placeX);
+      let cellW = w + itemBleed * 2;
+      let cellH = h + itemBleed * 2;
+
+      if (curColIdx > 0 && placeX + cellW > printableLeft + halfPrintableW + 0.01) {
+        const rowGap = getRowGutter(curPlateIdx + 1, curRowIdx);
+        curRowIdx++;
+        curColIdx = 0;
+        cursorX = printableLeft;
+        cursorY += rowHeight + rowGap;
+        rowHeight = 0;
+        placeX = printableLeft;
+        ({ w, h, bleed: itemBleed, rot, imageScale } = getHalfPlacedDims(pair.front, placeX));
+        cellW = w + itemBleed * 2;
+        cellH = h + itemBleed * 2;
+      }
+
+      if (cursorY + cellH > packBottom + 0.01 && wtPlates[curPlateIdx].length > 0) {
+        wtPlates.push([]);
+        curPlateIdx++;
+        curRowIdx = 0;
+        curColIdx = 0;
+        cursorX = printableLeft;
+        cursorY = printableTop;
+        rowHeight = 0;
+        placeX = printableLeft;
+        ({ w, h, bleed: itemBleed, rot, imageScale } = getHalfPlacedDims(pair.front, placeX));
+        cellW = w + itemBleed * 2;
+        cellH = h + itemBleed * 2;
+      }
+
+      wtPlates[curPlateIdx].push({
+        rowIndex: curRowIdx,
+        backSource: pair.back,
+        front: {
+          slotIndex: ++slotCounter,
+          sourcePage: pair.front,
+          xMm: placeX + itemBleed,
+          yMm: cursorY + itemBleed,
+          widthMm: w,
+          heightMm: h,
+          bleedMm: itemBleed,
+          rotationDeg: rot,
+          imageScale,
+        },
+      });
+
+      cursorX = placeX + cellW;
+      curColIdx++;
+      rowHeight = Math.max(rowHeight, cellH);
+    }
+
+    const plateArea = containerW * containerH;
+    const paperArea = paperW * paperH;
+    return wtPlates.map((entries, idx) => {
+      const plateNum = idx + 1;
+      const rowsGrouped = new Map<number, typeof entries>();
+      for (const entry of entries) {
+        const arr = rowsGrouped.get(entry.rowIndex) || [];
+        arr.push(entry);
+        rowsGrouped.set(entry.rowIndex, arr);
+      }
+
+      let offsetY = 0;
+      let blockFreeH = 0;
+      if (entries.length > 0) {
+        const blockMaxY = opts.bleedOverlapToGripper
+          ? Math.max(...entries.map((e) => e.front.yMm + e.front.heightMm))
+          : Math.max(...entries.map((e) => e.front.yMm + e.front.heightMm + e.front.bleedMm));
+        blockFreeH = Math.max(0, safeBottom - blockMaxY);
+        offsetY =
+          opts.verticalAlign === 'gripper'
+            ? blockFreeH
+            : opts.verticalAlign === 'center'
+              ? blockFreeH / 2
+              : 0;
+      }
+
+      const alignedRowsGrouped = new Map<number, CtpSlot[]>();
+      const alignedSlots: CtpSlot[] = [];
+      const rowFreeWidths = new Map<number, number>();
+      const sortedRowKeys = Array.from(rowsGrouped.keys()).sort((a, b) => a - b);
+
+      for (const rIdx of sortedRowKeys) {
+        const rEntries = rowsGrouped.get(rIdx) || [];
+        const centerGapIdx = rEntries.length - 1;
+        const centerGapMm = getColGutter(plateNum, rIdx, centerGapIdx);
+        const rowMinX = Math.min(...rEntries.map((e) => e.front.xMm - e.front.bleedMm));
+        const rowMaxX = Math.max(
+          ...rEntries.map((e) => e.front.xMm + e.front.widthMm + e.front.bleedMm),
+        );
+        const halfRowW = rowMaxX - rowMinX;
+        const dxToTurnCenter = centerAxisX - centerGapMm / 2 - rowMaxX;
+        const rowFreeW = Math.max(0, printableW - (halfRowW * 2 + centerGapMm));
+        rowFreeWidths.set(rIdx, rowFreeW);
+
+        const rowLeftSlots: CtpSlot[] = [];
+        const rowRightSlots: CtpSlot[] = [];
+        for (const entry of rEntries) {
+          const leftSlot: CtpSlot = {
+            ...entry.front,
+            xMm: entry.front.xMm + dxToTurnCenter,
+            yMm: entry.front.yMm + offsetY,
+          };
+          rowLeftSlots.push(leftSlot);
+        }
+
+        // Mirror Right half in reverse order around centerAxisX so left↔right backup is exact
+        for (let k = rEntries.length - 1; k >= 0; k--) {
+          const entry = rEntries[k];
+          const ls = rowLeftSlots[k];
+          const rotDelta = (entry.backSource.rotationDeg - entry.front.sourcePage.rotationDeg + 360) % 360;
+          const backRot = ((mirrorTurnRotation(ls.rotationDeg) + rotDelta) % 360) as 0 | 90 | 180 | 270;
+          rowRightSlots.push({
+            slotIndex: ++slotCounter,
+            sourcePage: entry.backSource,
+            xMm: 2 * centerAxisX - (ls.xMm + ls.widthMm),
+            yMm: ls.yMm,
+            widthMm: ls.widthMm,
+            heightMm: ls.heightMm,
+            bleedMm: ls.bleedMm,
+            rotationDeg: backRot,
+            isBlank: Boolean(entry.backSource.isBlankPad),
+            imageScale: ls.imageScale,
+          });
+        }
+
+        const combinedRow = [...rowLeftSlots, ...rowRightSlots];
+        alignedRowsGrouped.set(rIdx, combinedRow);
+        alignedSlots.push(...combinedRow);
+      }
+
+      const gutters: CtpGutterHandle[] = [];
+      const totalRows = sortedRowKeys.length;
+      for (const rIdx of sortedRowKeys) {
+        const rSlots = alignedRowsGrouped.get(rIdx) || [];
+        const rFreeW = rowFreeWidths.get(rIdx) ?? 0;
+        const midGapIdx = Math.floor(rSlots.length / 2) - 1;
+        for (let c = 0; c < rSlots.length - 1; c++) {
+          const leftSlot = rSlots[c];
+          const rightSlot = rSlots[c + 1];
+          const xMm = leftSlot.xMm + leftSlot.widthMm + leftSlot.bleedMm;
+          const widthMm = Math.max(0, rightSlot.xMm - rightSlot.bleedMm - xMm);
+          const yMm = Math.min(leftSlot.yMm, rightSlot.yMm);
+          const heightMm =
+            Math.max(leftSlot.yMm + leftSlot.heightMm, rightSlot.yMm + rightSlot.heightMm) - yMm;
+          const isTurnGap = c === midGapIdx;
+          gutters.push({
+            id: colGutterKey(plateNum, rIdx, c),
+            label:
+              totalRows > 1
+                ? `Row ${rIdx + 1} · ${isTurnGap ? 'Turn Gap' : `Col Gap ${c + 1}`}`
+                : isTurnGap
+                  ? 'Center Turn Gap'
+                  : `Col Gap ${c + 1}`,
+            axis: 'x',
+            plateNumber: plateNum,
+            rowIndex: rIdx,
+            colIndex: c,
+            xMm,
+            yMm,
+            widthMm,
+            heightMm,
+            sizeMm: Number(widthMm.toFixed(3)),
+            isCustom: isColGutterCustom(plateNum, rIdx, c),
+            maxFitMm: Number((widthMm + rFreeW).toFixed(2)),
+          });
+        }
+      }
+
+      for (let k = 0; k < sortedRowKeys.length - 1; k++) {
+        const rIdx = sortedRowKeys[k];
+        const nextRIdx = sortedRowKeys[k + 1];
+        const topSlots = alignedRowsGrouped.get(rIdx) || [];
+        const botSlots = alignedRowsGrouped.get(nextRIdx) || [];
+        if (topSlots.length === 0 || botSlots.length === 0) continue;
+        const topEdge = Math.max(...topSlots.map((s) => s.yMm + s.heightMm + s.bleedMm));
+        const botEdge = Math.min(...botSlots.map((s) => s.yMm - s.bleedMm));
+        const heightMm = Math.max(0, botEdge - topEdge);
+        const minX = Math.min(...topSlots.map((s) => s.xMm), ...botSlots.map((s) => s.xMm));
+        const maxX = Math.max(
+          ...topSlots.map((s) => s.xMm + s.widthMm),
+          ...botSlots.map((s) => s.xMm + s.widthMm),
+        );
+        gutters.push({
+          id: rowGutterKey(plateNum, rIdx),
+          label: `Row Gap ${k + 1}`,
+          axis: 'y',
+          plateNumber: plateNum,
+          rowIndex: rIdx,
+          colIndex: 0,
+          xMm: minX,
+          yMm: topEdge,
+          widthMm: Math.max(0, maxX - minX),
+          heightMm,
+          sizeMm: Number(heightMm.toFixed(3)),
+          isCustom: isRowGutterCustom(plateNum, rIdx),
+          maxFitMm: Number((heightMm + blockFreeH).toFixed(2)),
+        });
+      }
+
+      const usedArea = alignedSlots.reduce((sum, s) => sum + s.widthMm * s.heightMm, 0);
+      return {
+        plateNumber: plateNum,
+        totalPlates: wtPlates.length,
+        formLabel: `Work & Turn · Form ${plateNum}`,
+        targetMode: opts.targetMode,
+        turnMode: 'work-and-turn',
+        workAndTurnAxisXmm: centerAxisX,
+        plateWidthMm: containerW,
+        plateHeightMm: containerH,
+        gripperMm: containerGripper,
+        marginMm: containerMargin,
+        paperWidthMm: paperW,
+        paperHeightMm: paperH,
+        paperXmm,
+        paperYmm,
+        paperGripperMm: paperGripper,
+        paperMarginMm: paperMargin,
+        gutterMm: defaultGutterMm,
+        gripperSpacingMm: effectiveGripperSpacing,
+        bleedOverlapToGripper: Boolean(opts.bleedOverlapToGripper),
+        activeGripperLineYmm: rawPrintableBottom,
+        horizontalAlign: opts.horizontalAlign,
+        verticalAlign: opts.verticalAlign,
+        colorBarHeightMm: markBandMinMm,
+        utilizationPct: plateArea > 0 ? Math.min(100, (usedArea / plateArea) * 100) : 0,
+        paperUtilizationPct: paperArea > 0 ? Math.min(100, (usedArea / paperArea) * 100) : 0,
+        slots: alignedSlots,
+        gutters,
       };
     });
   }
@@ -1203,10 +2021,11 @@ export function computeCtpGangLayout(
     }
   }
 
-  // Shelf-packing across 1 or more forms, tracking rowIndex for alignment
+  // Shelf-packing across 1 or more forms, tracking rowIndex for alignment & per-gap gutters
   const plates: Array<{ slot: CtpSlot; rowIndex: number }[]> = [[]];
   let curPlateIdx = 0;
   let curRowIdx = 0;
+  let curColIdx = 0;
   let cursorX = printableLeft;
   let cursorY = printableTop;
   let rowHeight = 0;
@@ -1214,6 +2033,7 @@ export function computeCtpGangLayout(
 
   const getPlacedDims = (
     p: CtpSourcePage,
+    atX: number,
   ): { w: number; h: number; bleed: number; rot: 0 | 90 | 180 | 270; imageScale?: number } => {
     const baseW = p.rotationDeg === 90 || p.rotationDeg === 270 ? p.heightMm : p.widthMm;
     const baseH = p.rotationDeg === 90 || p.rotationDeg === 270 ? p.widthMm : p.heightMm;
@@ -1259,8 +2079,8 @@ export function computeCtpGangLayout(
     if (!opts.autoRotate || opts.gangMode === 'step-repeat') {
       return { w: baseW, h: baseH, bleed: opts.bleedMm, rot: p.rotationDeg };
     }
-    const fitsNormalInRow = cursorX + baseW + opts.bleedMm * 2 <= printableLeft + printableW + 0.01;
-    const fitsRotInRow = cursorX + baseH + opts.bleedMm * 2 <= printableLeft + printableW + 0.01;
+    const fitsNormalInRow = atX + baseW + opts.bleedMm * 2 <= printableLeft + printableW + 0.01;
+    const fitsRotInRow = atX + baseH + opts.bleedMm * 2 <= printableLeft + printableW + 0.01;
     if (!fitsNormalInRow && fitsRotInRow && baseW <= printableH + bleedOverhangMm) {
       return {
         w: baseH,
@@ -1273,16 +2093,21 @@ export function computeCtpGangLayout(
   };
 
   for (const item of queue) {
-    let { w, h, bleed: itemBleed, rot, imageScale } = getPlacedDims(item);
+    const prevColGap = curColIdx > 0 ? getColGutter(curPlateIdx + 1, curRowIdx, curColIdx - 1) : 0;
+    let placeX = curColIdx === 0 ? printableLeft : cursorX + prevColGap;
+    let { w, h, bleed: itemBleed, rot, imageScale } = getPlacedDims(item, placeX);
     let cellW = w + itemBleed * 2;
     let cellH = h + itemBleed * 2;
 
-    if (cursorX + cellW > printableLeft + printableW + 0.01 && cursorX > printableLeft + 0.01) {
-      cursorX = printableLeft;
-      cursorY += rowHeight + opts.gutterMm;
-      rowHeight = 0;
+    if (curColIdx > 0 && placeX + cellW > printableLeft + printableW + 0.01) {
+      const rowGap = getRowGutter(curPlateIdx + 1, curRowIdx);
       curRowIdx++;
-      ({ w, h, bleed: itemBleed, rot, imageScale } = getPlacedDims(item));
+      curColIdx = 0;
+      cursorX = printableLeft;
+      cursorY += rowHeight + rowGap;
+      rowHeight = 0;
+      placeX = printableLeft;
+      ({ w, h, bleed: itemBleed, rot, imageScale } = getPlacedDims(item, placeX));
       cellW = w + itemBleed * 2;
       cellH = h + itemBleed * 2;
     }
@@ -1291,9 +2116,14 @@ export function computeCtpGangLayout(
       plates.push([]);
       curPlateIdx++;
       curRowIdx = 0;
+      curColIdx = 0;
       cursorX = printableLeft;
       cursorY = printableTop;
       rowHeight = 0;
+      placeX = printableLeft;
+      ({ w, h, bleed: itemBleed, rot, imageScale } = getPlacedDims(item, placeX));
+      cellW = w + itemBleed * 2;
+      cellH = h + itemBleed * 2;
     }
 
     plates[curPlateIdx].push({
@@ -1301,7 +2131,7 @@ export function computeCtpGangLayout(
       slot: {
         slotIndex: ++slotCounter,
         sourcePage: item,
-        xMm: cursorX + itemBleed,
+        xMm: placeX + itemBleed,
         yMm: cursorY + itemBleed,
         widthMm: w,
         heightMm: h,
@@ -1311,14 +2141,17 @@ export function computeCtpGangLayout(
       },
     });
 
-    cursorX += cellW + opts.gutterMm;
+    cursorX = placeX + cellW;
+    curColIdx++;
     rowHeight = Math.max(rowHeight, cellH);
   }
 
   const plateArea = containerW * containerH;
   const paperArea = paperW * paperH;
   return plates.map((entries, idx) => {
+    const plateNum = idx + 1;
     const rowOffsets = new Map<number, number>();
+    const rowFreeWidths = new Map<number, number>();
     const rowsGrouped = new Map<number, CtpSlot[]>();
     for (const entry of entries) {
       const arr = rowsGrouped.get(entry.rowIndex) || [];
@@ -1329,6 +2162,7 @@ export function computeCtpGangLayout(
     rowsGrouped.forEach((rowSlots, rIdx) => {
       const rowMaxX = Math.max(...rowSlots.map((s) => s.xMm + s.widthMm + s.bleedMm));
       const freeW = Math.max(0, printableLeft + printableW - rowMaxX);
+      rowFreeWidths.set(rIdx, freeW);
       const dx =
         opts.horizontalAlign === 'center'
           ? freeW / 2
@@ -1339,31 +2173,100 @@ export function computeCtpGangLayout(
     });
 
     let offsetY = 0;
+    let blockFreeH = 0;
     if (entries.length > 0) {
       const blockMaxY = opts.bleedOverlapToGripper
         ? Math.max(...entries.map((e) => e.slot.yMm + e.slot.heightMm))
         : Math.max(...entries.map((e) => e.slot.yMm + e.slot.heightMm + e.slot.bleedMm));
-      const freeH = Math.max(0, safeBottom - blockMaxY);
+      blockFreeH = Math.max(0, safeBottom - blockMaxY);
       offsetY =
         opts.verticalAlign === 'gripper'
-          ? freeH
+          ? blockFreeH
           : opts.verticalAlign === 'center'
-            ? freeH / 2
+            ? blockFreeH / 2
             : 0;
     }
 
+    const alignedRowsGrouped = new Map<number, CtpSlot[]>();
     const alignedSlots = entries.map((entry) => {
       const dx = rowOffsets.get(entry.rowIndex) ?? 0;
-      return {
+      const aligned: CtpSlot = {
         ...entry.slot,
         xMm: entry.slot.xMm + dx,
         yMm: entry.slot.yMm + offsetY,
       };
+      const arr = alignedRowsGrouped.get(entry.rowIndex) || [];
+      arr.push(aligned);
+      alignedRowsGrouped.set(entry.rowIndex, arr);
+      return aligned;
     });
+
+    const gutters: CtpGutterHandle[] = [];
+    const sortedRowKeys = Array.from(alignedRowsGrouped.keys()).sort((a, b) => a - b);
+    const totalRows = sortedRowKeys.length;
+    for (const rIdx of sortedRowKeys) {
+      const rSlots = alignedRowsGrouped.get(rIdx) || [];
+      const rFreeW = rowFreeWidths.get(rIdx) ?? 0;
+      for (let c = 0; c < rSlots.length - 1; c++) {
+        const leftSlot = rSlots[c];
+        const rightSlot = rSlots[c + 1];
+        const xMm = leftSlot.xMm + leftSlot.widthMm + leftSlot.bleedMm;
+        const widthMm = Math.max(0, rightSlot.xMm - rightSlot.bleedMm - xMm);
+        const yMm = Math.min(leftSlot.yMm, rightSlot.yMm);
+        const heightMm =
+          Math.max(leftSlot.yMm + leftSlot.heightMm, rightSlot.yMm + rightSlot.heightMm) - yMm;
+        gutters.push({
+          id: colGutterKey(plateNum, rIdx, c),
+          label: totalRows > 1 ? `Row ${rIdx + 1} · Col Gap ${c + 1}` : `Col Gap ${c + 1}`,
+          axis: 'x',
+          plateNumber: plateNum,
+          rowIndex: rIdx,
+          colIndex: c,
+          xMm,
+          yMm,
+          widthMm,
+          heightMm,
+          sizeMm: Number(widthMm.toFixed(3)),
+          isCustom: isColGutterCustom(plateNum, rIdx, c),
+          maxFitMm: Number((widthMm + rFreeW).toFixed(2)),
+        });
+      }
+    }
+
+    for (let k = 0; k < sortedRowKeys.length - 1; k++) {
+      const rIdx = sortedRowKeys[k];
+      const nextRIdx = sortedRowKeys[k + 1];
+      const topSlots = alignedRowsGrouped.get(rIdx) || [];
+      const botSlots = alignedRowsGrouped.get(nextRIdx) || [];
+      if (topSlots.length === 0 || botSlots.length === 0) continue;
+      const topEdge = Math.max(...topSlots.map((s) => s.yMm + s.heightMm + s.bleedMm));
+      const botEdge = Math.min(...botSlots.map((s) => s.yMm - s.bleedMm));
+      const heightMm = Math.max(0, botEdge - topEdge);
+      const minX = Math.min(...topSlots.map((s) => s.xMm), ...botSlots.map((s) => s.xMm));
+      const maxX = Math.max(
+        ...topSlots.map((s) => s.xMm + s.widthMm),
+        ...botSlots.map((s) => s.xMm + s.widthMm),
+      );
+      gutters.push({
+        id: rowGutterKey(plateNum, rIdx),
+        label: `Row Gap ${k + 1}`,
+        axis: 'y',
+        plateNumber: plateNum,
+        rowIndex: rIdx,
+        colIndex: 0,
+        xMm: minX,
+        yMm: topEdge,
+        widthMm: Math.max(0, maxX - minX),
+        heightMm,
+        sizeMm: Number(heightMm.toFixed(3)),
+        isCustom: isRowGutterCustom(plateNum, rIdx),
+        maxFitMm: Number((heightMm + blockFreeH).toFixed(2)),
+      });
+    }
 
     const usedArea = alignedSlots.reduce((sum, s) => sum + s.widthMm * s.heightMm, 0);
     return {
-      plateNumber: idx + 1,
+      plateNumber: plateNum,
       totalPlates: plates.length,
       targetMode: opts.targetMode,
       plateWidthMm: containerW,
@@ -1376,7 +2279,7 @@ export function computeCtpGangLayout(
       paperYmm,
       paperGripperMm: paperGripper,
       paperMarginMm: paperMargin,
-      gutterMm: Math.max(0, opts.gutterMm || 0),
+      gutterMm: defaultGutterMm,
       gripperSpacingMm: effectiveGripperSpacing,
       bleedOverlapToGripper: Boolean(opts.bleedOverlapToGripper),
       activeGripperLineYmm: rawPrintableBottom,
@@ -1386,6 +2289,7 @@ export function computeCtpGangLayout(
       utilizationPct: plateArea > 0 ? Math.min(100, (usedArea / plateArea) * 100) : 0,
       paperUtilizationPct: paperArea > 0 ? Math.min(100, (usedArea / paperArea) * 100) : 0,
       slots: alignedSlots,
+      gutters,
     };
   });
 }
@@ -1419,17 +2323,25 @@ export function computePlateCropmarks(
   dummyScale = 1,
   standardLenMm = 6,
   standardOffsetPadMm = 0.8,
+  cropmarkScale = 1,
+  cropmarkThicknessPt?: number,
 ): PlateCropmarkSpec {
   const isZeroGutter = (plate.gutterMm ?? 1) <= 0.01;
+  const scaleMult = Math.max(
+    0.25,
+    Math.min(3, Number.isFinite(cropmarkScale) ? cropmarkScale : 1),
+  );
+  const resolvedPt =
+    typeof cropmarkThicknessPt === 'number' && Number.isFinite(cropmarkThicknessPt)
+      ? Math.max(0.1, Math.min(3, cropmarkThicknessPt))
+      : isZeroGutter
+        ? 0.22
+        : 0.35;
   const strokeHex = isZeroGutter ? '#94A3B8' : '#F8FAFC';
   const strokeOpacity = isZeroGutter ? 0.85 : 1;
-  const strokeWidthMm = isZeroGutter
-    ? Math.max(0.35, 0.55 * dummyScale)
-    : Math.max(0.5, 0.9 * dummyScale);
+  const strokeWidthMm = Math.max(0.2, (resolvedPt / 0.35) * 0.9 * dummyScale);
   const pdfCmyk: [number, number, number, number] = isZeroGutter ? [0, 0, 0, 0.55] : [1, 1, 1, 1];
-  const pdfThicknessPt = isZeroGutter
-    ? Math.max(0.18, 0.22 * dummyScale)
-    : Math.max(0.25, 0.35 * dummyScale);
+  const pdfThicknessPt = Math.max(0.1, resolvedPt * dummyScale);
 
   const slots = plate.slots;
   const segments: CropmarkSegment[] = [];
@@ -1465,6 +2377,10 @@ export function computePlateCropmarks(
     return minGap;
   };
 
+  const hasTightCustomGutter =
+    !isZeroGutter &&
+    Boolean(plate.gutters?.some((g) => g.sizeMm <= 1.5 * dummyScale));
+
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
     const x1 = slot.xMm;
@@ -1479,10 +2395,10 @@ export function computePlateCropmarks(
       [x2, y2, 1, 1],
     ];
 
-    if (!isZeroGutter) {
+    if (!isZeroGutter && !hasTightCustomGutter) {
       if (markingStyle === 'japanese') {
         const b = Math.max(2.2 * dummyScale, slot.bleedMm);
-        const len = Math.max(2, 5 * dummyScale);
+        const len = Math.max(1.2, 5 * dummyScale * scaleMult);
         for (const [cx, cy, dx, dy] of corners) {
           segments.push(
             { x1: cx + dx * b, y1: cy, x2: cx + dx * (b + len), y2: cy },
@@ -1493,7 +2409,10 @@ export function computePlateCropmarks(
         }
       } else {
         const off = Math.max(0.7 * dummyScale, slot.bleedMm + standardOffsetPadMm * dummyScale);
-        const len = Math.max(standardLenMm <= 4 ? 1.5 : 2, standardLenMm * dummyScale);
+        const len = Math.max(
+          1.2,
+          standardLenMm * dummyScale * scaleMult,
+        );
         for (const [cx, cy, dx, dy] of corners) {
           segments.push(
             { x1: cx + dx * off, y1: cy, x2: cx + dx * (off + len), y2: cy },
@@ -1509,7 +2428,7 @@ export function computePlateCropmarks(
       slotAxisMm: number,
     ): { off: number; len: number } => {
       const outerOff = slot.bleedMm > 0 ? slot.bleedMm + 0.4 * dummyScale : 0.4 * dummyScale;
-      const outerLen = Math.max(1.5, standardLenMm * 0.55 * dummyScale);
+      const outerLen = Math.max(1.2, standardLenMm * 0.55 * dummyScale * scaleMult);
       if (gap === null) {
         return { off: outerOff, len: outerLen };
       }
@@ -1536,14 +2455,14 @@ export function computePlateCropmarks(
         slot.bleedMm > 0
           ? Math.max(0.8 * dummyScale, Math.min(slot.bleedMm, 1.5 * dummyScale))
           : 0.8 * dummyScale;
-      const outerLen = Math.max(1.5, 2.5 * dummyScale);
+      const outerLen = Math.max(1.2, 2.5 * dummyScale * scaleMult);
       if (gap === null) {
         return { b: outerB, len: outerLen };
       }
       if (gap <= 0.25 * dummyScale) {
         return {
           b: 0,
-          len: Math.min(slotAxisMm * 0.2, Math.max(0.9 * dummyScale, 1.5 * dummyScale)),
+          len: Math.min(slotAxisMm * 0.2, Math.max(0.9 * dummyScale, 1.6 * dummyScale * scaleMult)),
         };
       }
       const maxReach = Math.max(1.0 * dummyScale, gap * 0.44);
@@ -1551,17 +2470,26 @@ export function computePlateCropmarks(
         return { b: outerB, len: outerLen };
       }
       const b = Math.max(0.35 * dummyScale, Math.min(slot.bleedMm, maxReach * 0.35));
-      const len = Math.max(0.75 * dummyScale, Math.min(2.0 * dummyScale, maxReach - b));
+      const len = Math.max(0.75 * dummyScale, Math.min(2.0 * dummyScale * scaleMult, maxReach - b));
       return { b, len };
     };
 
+    const tightThresholdMm = slot.bleedMm * 2 + 1.5 * dummyScale;
     for (const [cx, cy, dx, dy] of corners) {
       const gapX = findNeighborGap(i, cx, cy, 'x', dx);
       const gapY = findNeighborGap(i, cx, cy, 'y', dy);
 
       if (markingStyle === 'japanese') {
-        const ax = resolveJapaneseAxis(gapX, slot.widthMm);
-        const ay = resolveJapaneseAxis(gapY, slot.heightMm);
+        const defaultB = Math.max(2.2 * dummyScale, slot.bleedMm);
+        const defaultLen = Math.max(1.2, 5 * dummyScale * scaleMult);
+        const ax =
+          !isZeroGutter && (gapX === null || gapX > tightThresholdMm)
+            ? { b: defaultB, len: defaultLen }
+            : resolveJapaneseAxis(gapX, slot.widthMm);
+        const ay =
+          !isZeroGutter && (gapY === null || gapY > tightThresholdMm)
+            ? { b: defaultB, len: defaultLen }
+            : resolveJapaneseAxis(gapY, slot.heightMm);
         segments.push(
           { x1: cx + dx * ax.b, y1: cy, x2: cx + dx * (ax.b + ax.len), y2: cy },
           { x1: cx, y1: cy + dy * ay.b, x2: cx, y2: cy + dy * (ay.b + ay.len) },
@@ -1583,8 +2511,16 @@ export function computePlateCropmarks(
           });
         }
       } else {
-        const ax = resolveStandardAxis(gapX, slot.widthMm);
-        const ay = resolveStandardAxis(gapY, slot.heightMm);
+        const defaultOff = Math.max(0.7 * dummyScale, slot.bleedMm + standardOffsetPadMm * dummyScale);
+        const defaultLen = Math.max(1.2, standardLenMm * dummyScale * scaleMult);
+        const ax =
+          !isZeroGutter && (gapX === null || gapX > tightThresholdMm)
+            ? { off: defaultOff, len: defaultLen }
+            : resolveStandardAxis(gapX, slot.widthMm);
+        const ay =
+          !isZeroGutter && (gapY === null || gapY > tightThresholdMm)
+            ? { off: defaultOff, len: defaultLen }
+            : resolveStandardAxis(gapY, slot.heightMm);
         segments.push(
           { x1: cx + dx * ax.off, y1: cy, x2: cx + dx * (ax.off + ax.len), y2: cy },
           { x1: cx, y1: cy + dy * ay.off, x2: cx, y2: cy + dy * (ay.off + ay.len) },
@@ -2326,8 +3262,8 @@ export async function exportCtpPlatesPdf(
     const paperWPt = plate.paperWidthMm * MM_TO_PT;
     const paperHPt = plate.paperHeightMm * MM_TO_PT;
 
-    // 2. Sheet & Paper Boundaries sub-group
-    if (dummy?.scaledToFit || effectiveMode === 'paper-and-plate') {
+    // 2. Sheet, Paper Boundaries & Work-and-Turn Axis sub-group
+    if (dummy?.scaledToFit || effectiveMode === 'paper-and-plate' || plate.workAndTurnAxisXmm !== undefined) {
       const sheetPage = createGuideScratch();
       if (dummy?.scaledToFit) {
         sheetPage.drawRectangle({
@@ -2348,6 +3284,32 @@ export async function exportCtpPlatesPdf(
           borderColor: cmyk(0.65, 0, 0, 0),
           borderWidth: 0.7,
           borderDashArray: [5, 3],
+        });
+      }
+      if (plate.workAndTurnAxisXmm !== undefined) {
+        const axisXPt = plate.workAndTurnAxisXmm * MM_TO_PT;
+        const axisBottomPt =
+          effectiveMode === 'paper-and-plate' ? paperBottomPt : pressBottomPt;
+        const axisTopPt =
+          effectiveMode === 'paper-and-plate'
+            ? paperBottomPt + paperHPt
+            : pressBottomPt + pressHPt;
+        sheetPage.drawLine({
+          start: { x: axisXPt, y: axisBottomPt + 2 * MM_TO_PT },
+          end: { x: axisXPt, y: axisTopPt - 2 * MM_TO_PT },
+          thickness: 0.55,
+          dashArray: [5, 3],
+          color: cmyk(0, 0.45, 0.95, 0),
+        });
+        const wtLabel = 'WORK & TURN AXIS (L<->R)';
+        const wtFontSize = Math.max(4.2, 5.4 * dummyScale);
+        const wtW = font.widthOfTextAtSize(wtLabel, wtFontSize);
+        sheetPage.drawText(wtLabel, {
+          x: axisXPt - wtW / 2,
+          y: axisTopPt - Math.max(8, plate.marginMm + 3) * MM_TO_PT,
+          size: wtFontSize,
+          font,
+          color: cmyk(0, 0.45, 0.95, 0.2),
         });
       }
       commitGuideSubGroup(sheetPage, 'Sheet_Guides', layerSheetGuides);
@@ -2381,6 +3343,8 @@ export async function exportCtpPlatesPdf(
         markScale,
         4,
         0.6,
+        guides.cropmarkScale ?? 1,
+        guides.cropmarkThicknessPt,
       );
       const [c, m, y, k] = cropSpec.pdfCmyk;
       const cropColor = cmyk(c, m, y, k);

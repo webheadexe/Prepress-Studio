@@ -19,8 +19,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
         manifest: {
           id: '/',
-          name: 'ChromaPress Prepress',
-          short_name: 'ChromaPress',
+          name: 'Fruz Prepress Studio',
+          short_name: 'Fruz Studio',
           description: 'Commercial prepress CTP gang-up imposition and production calculator.',
           theme_color: '#0B0F17',
           background_color: '#0B0F17',

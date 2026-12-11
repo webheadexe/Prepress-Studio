@@ -270,6 +270,7 @@ export interface QuantityTierRow {
 export type CtpGangMode = 'auto' | 'step-repeat' | 'sequential' | 'book';
 export type CtpBookOuts = '2-out' | '4-out';
 export type CtpBookBinding = 'saddle' | 'signature';
+export type CtpTurnMode = 'sheetwise' | 'work-and-turn';
 export type GangTargetMode = 'paper-and-plate' | 'paper' | 'plate' | 'dummy';
 export type DesktopOrientation = 'auto' | 'portrait' | 'landscape';
 export type CtpHorizontalAlign = 'left' | 'center' | 'right';
@@ -284,6 +285,8 @@ export interface CtpGuideToggles {
   bleedGuide: boolean;
   registrationMarks: boolean;
   markingStyle?: CtpMarkingStyle;
+  cropmarkScale?: number;
+  cropmarkThicknessPt?: number;
 }
 
 export interface CtpPlatePreset {
@@ -331,6 +334,22 @@ export interface CtpSlot {
   imageScale?: number;
 }
 
+export interface CtpGutterHandle {
+  id: string;
+  label: string;
+  axis: 'x' | 'y';
+  plateNumber: number;
+  rowIndex: number;
+  colIndex: number;
+  xMm: number;
+  yMm: number;
+  widthMm: number;
+  heightMm: number;
+  sizeMm: number;
+  isCustom: boolean;
+  maxFitMm: number;
+}
+
 export interface CtpPlateLayout {
   plateNumber: number;
   totalPlates: number;
@@ -356,6 +375,9 @@ export interface CtpPlateLayout {
   utilizationPct: number;
   paperUtilizationPct: number;
   slots: CtpSlot[];
+  gutters?: CtpGutterHandle[];
+  turnMode?: CtpTurnMode;
+  workAndTurnAxisXmm?: number;
   dummyInfo?: {
     isDummy: boolean;
     scaledToFit: boolean;

@@ -15,7 +15,7 @@ if (!gotLock) {
       minWidth: 1024,
       minHeight: 700,
       backgroundColor: '#0B0F17',
-      title: 'ChromaPress Prepress',
+      title: 'Fruz Prepress Studio',
       titleBarStyle: isMac ? 'hiddenInset' : 'default',
       autoHideMenuBar: true,
       icon: path.join(__dirname, '../dist/pwa-512x512.png'),

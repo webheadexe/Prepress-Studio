@@ -1,6 +1,6 @@
 {
-  "appId": "com.chromapress.prepress",
-  "productName": "ChromaPress Prepress",
+  "appId": "com.fruz.prepressstudio",
+  "productName": "Fruz Prepress Studio",
   "asar": true,
   "npmRebuild": false,
   "directories": {
@@ -21,14 +21,14 @@
         "arch": ["x64", "arm64"]
       }
     ],
-    "artifactName": "ChromaPress-Prepress-Windows-${version}-Setup.${ext}"
+    "artifactName": "Fruz-Prepress-Studio-Windows-${version}-Setup.${ext}"
   },
   "nsis": {
     "oneClick": false,
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
-    "shortcutName": "ChromaPress Prepress"
+    "shortcutName": "Fruz Prepress Studio"
   },
   "mac": {
     "icon": "build/icon.png",
@@ -39,9 +39,9 @@
         "arch": ["universal"]
       }
     ],
-    "artifactName": "ChromaPress-Prepress-macOS-${version}-Universal.${ext}"
+    "artifactName": "Fruz-Prepress-Studio-macOS-${version}-Universal.${ext}"
   },
   "dmg": {
-    "title": "ChromaPress Prepress"
+    "title": "Fruz Prepress Studio"
   }
 }
