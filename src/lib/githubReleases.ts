@@ -85,7 +85,12 @@ function mapAsset(asset: GitHubApiAsset | undefined): ReleaseInstallerAsset | nu
 
 function parseRelease(repo: string, data: GitHubApiRelease): GitHubReleaseSummary {
   const assets = Array.isArray(data.assets) ? data.assets : [];
-  const winRaw = assets.find((a) => typeof a.name === 'string' && /\.exe$/i.test(a.name));
+  const winRaw = assets.find(
+    (a) =>
+      typeof a.name === 'string' &&
+      /\.exe$/i.test(a.name) &&
+      !/uninstaller/i.test(a.name),
+  );
   const macRaw = assets.find((a) => typeof a.name === 'string' && /\.dmg$/i.test(a.name));
 
   return {

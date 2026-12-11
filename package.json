@@ -2,6 +2,8 @@
   "name": "react-example",
   "private": true,
   "version": "1.0.0",
+  "description": "Commercial prepress CTP gang-up imposition and production calculator.",
+  "author": "ChromaPress",
   "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
@@ -10,9 +12,9 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "dist:win": "npx --yes cross-env ELECTRON_BUILD=true vite build && npx --yes electron-builder --config electron-builder.json --win",
-    "dist:mac": "npx --yes cross-env ELECTRON_BUILD=true vite build && npx --yes electron-builder --config electron-builder.json --mac",
-    "dist:desktop": "npx --yes cross-env ELECTRON_BUILD=true vite build && npx --yes electron-builder --config electron-builder.json -m"
+    "dist:win": "npx --yes cross-env ELECTRON_BUILD=true vite build && npx --yes electron-builder --config electron-builder.json --win --publish never",
+    "dist:mac": "npx --yes cross-env ELECTRON_BUILD=true vite build && npx --yes electron-builder --config electron-builder.json --mac --publish never",
+    "dist:desktop": "npx --yes cross-env ELECTRON_BUILD=true vite build && npx --yes electron-builder --config electron-builder.json -m --publish never"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

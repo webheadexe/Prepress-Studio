@@ -37,11 +37,13 @@ jobs:
           ELECTRON_BUILD: 'true'
         run: npx vite build
       - name: Package Windows Setup (.exe)
-        run: npx electron-builder --config electron-builder.json --win
+        run: npx electron-builder --config electron-builder.json --win --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: ChromaPress-Windows-Installer
-          path: release/*.exe
+          path: |
+            release/*.exe
+            !release/*__uninstaller.exe
 
   build-macos:
     runs-on: macos-latest
@@ -63,7 +65,7 @@ jobs:
           ELECTRON_BUILD: 'true'
         run: npx vite build
       - name: Package macOS Universal (.dmg)
-        run: npx electron-builder --config electron-builder.json --mac
+        run: npx electron-builder --config electron-builder.json --mac --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: ChromaPress-macOS-Installer
