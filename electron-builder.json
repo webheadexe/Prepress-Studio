@@ -1,0 +1,53 @@
+{
+  "appId": "com.chromapress.prepress",
+  "productName": "ChromaPress Prepress",
+  "asar": true,
+  "directories": {
+    "output": "release",
+    "buildResources": "build"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "package.json"
+  ],
+  "win": {
+    "icon": "build/icon.png",
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64", "arm64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "artifactName": "ChromaPress-Prepress-Windows-${version}-${arch}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "ChromaPress Prepress"
+  },
+  "mac": {
+    "icon": "build/icon.png",
+    "category": "public.app-category.graphics-design",
+    "target": [
+      {
+        "target": "dmg",
+        "arch": ["universal"]
+      },
+      {
+        "target": "zip",
+        "arch": ["universal"]
+      }
+    ],
+    "artifactName": "ChromaPress-Prepress-macOS-${version}-${arch}.${ext}"
+  },
+  "dmg": {
+    "title": "ChromaPress Prepress"
+  }
+}

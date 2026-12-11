@@ -8,13 +8,17 @@ import {
   Calculator,
   CheckCircle2,
   ChevronDown,
+  Download,
   FileUp,
   LayoutGrid,
   Monitor,
+  WifiOff,
 } from 'lucide-react';
 import { CtpGangUpView } from './components/CtpGangUpView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { InstallAppModal } from './components/InstallAppModal';
 import { ProductionCalculatorView } from './components/ProductionCalculatorView';
+import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import { DEFAULT_PAPER_STOCKS } from './data/presets';
 import { computeImposition, computeProductionCost } from './lib/calculatorEngine';
 import { inspectPdfDocument } from './lib/pdfEngine';
@@ -96,6 +100,11 @@ function AppContent() {
   const [isSavingJob, setIsSavingJob] = useState(false);
   const [toast, setToast] = useState<{ message: string; kind: 'ok' | 'err' } | null>(null);
   const headerFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Desktop / PWA Install & Offline State
+  const { isInstallable, isInstalled, os, isEmbedded, install } = usePWAInstall();
+  const isOnline = useOnlineStatus();
+  const [installModalOpen, setInstallModalOpen] = useState(false);
 
   const notify = useCallback((message: string, kind: 'ok' | 'err' = 'ok') => {
     setToast({ message, kind });
@@ -218,102 +227,133 @@ function AppContent() {
           </span>
         </div>
 
-        <div ref={menuContainerRef} className="relative shrink-0">
-          <input
-            ref={headerFileInputRef}
-            type="file"
-            accept="application/pdf,.pdf"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void handleUploadFile(file);
-              e.target.value = '';
-            }}
-          />
-
-          <button
-            type="button"
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((prev) => !prev)}
-            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#0B0F17] border border-slate-700 hover:border-slate-600 text-xs font-medium text-slate-100 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <span className="text-cyan-400">{activeNavItem.icon}</span>
-            <span>{activeNavItem.label}</span>
-            <ChevronDown
-              className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 ${
-                menuOpen ? 'rotate-180' : ''
-              }`}
-            />
-          </button>
-
-          {menuOpen && (
-            <div
-              role="menu"
-              aria-label="Prepress Console Menu"
-              className="absolute right-0 mt-2 w-72 bg-[#131A26] border border-slate-800 rounded-xl shadow-2xl overflow-hidden z-50"
+        <div className="flex items-center gap-2 shrink-0">
+          {!isInstalled && (
+            <button
+              type="button"
+              onClick={() => setInstallModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B0F17] border border-cyan-500/40 hover:border-cyan-400 text-xs font-medium text-cyan-300 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              {/* Workspace Navigation */}
-              <div className="p-2 space-y-1">
-                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                  Workspace
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Install App</span>
+              <span className="sm:hidden">Install</span>
+            </button>
+          )}
+
+          <div ref={menuContainerRef} className="relative shrink-0">
+            <input
+              ref={headerFileInputRef}
+              type="file"
+              accept="application/pdf,.pdf"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleUploadFile(file);
+                e.target.value = '';
+              }}
+            />
+
+            <button
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((prev) => !prev)}
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#0B0F17] border border-slate-700 hover:border-slate-600 text-xs font-medium text-slate-100 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <span className="text-cyan-400">{activeNavItem.icon}</span>
+              <span>{activeNavItem.label}</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 ${
+                  menuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {menuOpen && (
+              <div
+                role="menu"
+                aria-label="Prepress Console Menu"
+                className="absolute right-0 mt-2 w-72 bg-[#131A26] border border-slate-800 rounded-xl shadow-2xl overflow-hidden z-50"
+              >
+                {/* Workspace Navigation */}
+                <div className="p-2 space-y-1">
+                  <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    Workspace
+                  </div>
+                  {navItems.map((item) => {
+                    const active = activeView === item.id;
+                    const disabled = isMobileViewport && item.id === 'ctp';
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="menuitem"
+                        disabled={disabled}
+                        onClick={() => {
+                          if (disabled) return;
+                          setActiveView(item.id);
+                          setMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                          disabled
+                            ? 'text-slate-500 cursor-not-allowed opacity-60'
+                            : active
+                              ? 'bg-cyan-500/15 text-cyan-300 cursor-pointer'
+                              : 'text-slate-300 hover:text-slate-100 hover:bg-[#192232] cursor-pointer'
+                        }`}
+                      >
+                        <span className="flex items-center gap-3 min-w-0">
+                          {item.icon}
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {disabled && (
+                          <span className="text-[10px] font-mono text-slate-500 shrink-0">
+                            Desktop only
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
-                {navItems.map((item) => {
-                  const active = activeView === item.id;
-                  const disabled = isMobileViewport && item.id === 'ctp';
-                  return (
+
+                {/* Quick File Action */}
+                <div className="p-2 border-t border-slate-800 space-y-1">
+                  <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    Print File
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      headerFileInputRef.current?.click();
+                    }}
+                    className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <FileUp className="w-3.5 h-3.5" />
+                    <span>Upload Print PDF</span>
+                  </button>
+                </div>
+
+                {!isInstalled && (
+                  <div className="p-2 border-t border-slate-800">
                     <button
-                      key={item.id}
                       type="button"
                       role="menuitem"
-                      disabled={disabled}
                       onClick={() => {
-                        if (disabled) return;
-                        setActiveView(item.id);
                         setMenuOpen(false);
+                        setInstallModalOpen(true);
                       }}
-                      className={`w-full flex items-center justify-between gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                        disabled
-                          ? 'text-slate-500 cursor-not-allowed opacity-60'
-                          : active
-                            ? 'bg-cyan-500/15 text-cyan-300 cursor-pointer'
-                            : 'text-slate-300 hover:text-slate-100 hover:bg-[#192232] cursor-pointer'
-                      }`}
+                      className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium text-slate-200 hover:text-cyan-300 hover:bg-[#192232] transition-colors cursor-pointer whitespace-nowrap"
                     >
-                      <span className="flex items-center gap-3 min-w-0">
-                        {item.icon}
-                        <span className="truncate">{item.label}</span>
-                      </span>
-                      {disabled && (
-                        <span className="text-[10px] font-mono text-slate-500 shrink-0">
-                          Desktop only
-                        </span>
-                      )}
+                      <Download className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>Windows / Mac Installer</span>
                     </button>
-                  );
-                })}
+                  </div>
+                )}
               </div>
-
-              {/* Quick File Action */}
-              <div className="p-2 border-t border-slate-800">
-                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                  Print File
-                </div>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    headerFileInputRef.current?.click();
-                  }}
-                  className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <FileUp className="w-3.5 h-3.5" />
-                  <span>Upload Print PDF</span>
-                </button>
-              </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </header>
 
@@ -379,6 +419,28 @@ function AppContent() {
             />
           )}
         </main>
+
+      {/* Desktop & PWA Installer Modal */}
+      <InstallAppModal
+        open={installModalOpen}
+        onClose={() => setInstallModalOpen(false)}
+        os={os}
+        isInstallable={isInstallable}
+        isEmbedded={isEmbedded}
+        onPromptNativeInstall={install}
+        onNotify={notify}
+      />
+
+      {/* Offline Connectivity Banner */}
+      {!isOnline && (
+        <div
+          role="status"
+          className="fixed bottom-5 left-5 z-50 px-3.5 py-2 rounded-lg bg-[#192232] border border-amber-500/40 text-amber-200 text-xs font-medium flex items-center gap-2 shadow-xl"
+        >
+          <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span>Offline Mode — Working from cached workspace.</span>
+        </div>
+      )}
 
       {/* Transient Toast Notification */}
       {toast && (
