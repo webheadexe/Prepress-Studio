@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix ChromaPress Prepress",
+  "description": "Automated PDF preflight diagnostics, lossless print optimization preserving color and resolution, and sheet imposition production calculator.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,267 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global Hardened Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwnerPath(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function hasValidWorkspaceParent(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    // Validation Blueprint: UserWorkspace
+    function isValidUserWorkspace(data) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'displayName', 'createdAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: PaperStock
+    function isValidPaperStock(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'pressType', 'sheetWidthMm', 'sheetHeightMm',
+          'gripperMm', 'marginMm', 'gsm', 'caliperMm', 'costPerSheet',
+          'currency', 'grainDirection', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'name', 'pressType', 'sheetWidthMm', 'sheetHeightMm',
+          'gripperMm', 'marginMm', 'gsm', 'caliperMm', 'costPerSheet',
+          'currency', 'grainDirection', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.pressType in ['offset', 'digital'] &&
+        data.sheetWidthMm is number && data.sheetWidthMm >= 50 && data.sheetWidthMm <= 2500 &&
+        data.sheetHeightMm is number && data.sheetHeightMm >= 50 && data.sheetHeightMm <= 2500 &&
+        data.gripperMm is number && data.gripperMm >= 0 && data.gripperMm <= 50 &&
+        data.marginMm is number && data.marginMm >= 0 && data.marginMm <= 50 &&
+        data.gsm is number && data.gsm >= 30 && data.gsm <= 1200 &&
+        data.caliperMm is number && data.caliperMm >= 0.02 && data.caliperMm <= 5 &&
+        data.costPerSheet is number && data.costPerSheet >= 0 && data.costPerSheet <= 1000 &&
+        data.currency in ['PHP', 'USD', 'EUR', 'GBP'] &&
+        data.grainDirection in ['long', 'short'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: PreflightProfile
+    function isValidPreflightProfile(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'standard', 'minImagePpi', 'warnImagePpi',
+          'requiredBleedMm', 'allowRgb', 'allowSpotColors', 'maxInkCoveragePct',
+          'requireFontsEmbedded', 'allowTransparency', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'name', 'standard', 'minImagePpi', 'warnImagePpi',
+          'requiredBleedMm', 'allowRgb', 'allowSpotColors', 'maxInkCoveragePct',
+          'requireFontsEmbedded', 'allowTransparency', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.standard in ['PDF/X-1a', 'PDF/X-4', 'Commercial Offset', 'Digital Press'] &&
+        data.minImagePpi is number && data.minImagePpi >= 72 && data.minImagePpi <= 1200 &&
+        data.warnImagePpi is number && data.warnImagePpi >= data.minImagePpi && data.warnImagePpi <= 1200 &&
+        data.requiredBleedMm is number && data.requiredBleedMm >= 0 && data.requiredBleedMm <= 25 &&
+        data.allowRgb is bool &&
+        data.allowSpotColors is bool &&
+        data.maxInkCoveragePct is number && data.maxInkCoveragePct >= 100 && data.maxInkCoveragePct <= 400 &&
+        data.requireFontsEmbedded is bool &&
+        data.allowTransparency is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: SavedJob
+    function isValidSavedJob(data) {
+      return data.keys().hasAll([
+          'ownerId', 'jobName', 'clientName', 'trimWidthMm', 'trimHeightMm',
+          'quantity', 'pageCount', 'sides', 'stockId', 'stockName',
+          'upsPerSheet', 'netSheets', 'wasteSheets', 'grossSheets',
+          'totalWeightKg', 'totalCost', 'unitCost', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'jobName', 'clientName', 'trimWidthMm', 'trimHeightMm',
+          'quantity', 'pageCount', 'sides', 'stockId', 'stockName',
+          'upsPerSheet', 'netSheets', 'wasteSheets', 'grossSheets',
+          'totalWeightKg', 'totalCost', 'unitCost', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.jobName is string && data.jobName.size() >= 1 && data.jobName.size() <= 120 &&
+        data.clientName is string && data.clientName.size() <= 120 &&
+        data.trimWidthMm is number && data.trimWidthMm >= 10 && data.trimWidthMm <= 2500 &&
+        data.trimHeightMm is number && data.trimHeightMm >= 10 && data.trimHeightMm <= 2500 &&
+        data.quantity is number && data.quantity >= 1 && data.quantity <= 10000000 &&
+        data.pageCount is number && data.pageCount >= 1 && data.pageCount <= 2000 &&
+        data.sides in ['4/0', '4/4'] &&
+        isValidId(data.stockId) &&
+        data.stockName is string && data.stockName.size() >= 1 && data.stockName.size() <= 100 &&
+        data.upsPerSheet is number && data.upsPerSheet >= 1 && data.upsPerSheet <= 500 &&
+        data.netSheets is number && data.netSheets >= 1 &&
+        data.wasteSheets is number && data.wasteSheets >= 0 &&
+        data.grossSheets is number && data.grossSheets >= data.netSheets &&
+        data.totalWeightKg is number && data.totalWeightKg >= 0 &&
+        data.totalCost is number && data.totalCost >= 0 &&
+        data.unitCost is number && data.unitCost >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: PreflightReport
+    function isValidPreflightReport(data) {
+      return data.keys().hasAll([
+          'ownerId', 'fileName', 'fileSizeBytes', 'optimizedSizeBytes',
+          'pageCount', 'profileName', 'errorCount', 'warningCount', 'passCount',
+          'colorSpaces', 'minDetectedPpi', 'fontsEmbedded', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'fileName', 'fileSizeBytes', 'optimizedSizeBytes',
+          'pageCount', 'profileName', 'errorCount', 'warningCount', 'passCount',
+          'colorSpaces', 'minDetectedPpi', 'fontsEmbedded', 'createdAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
+        data.fileSizeBytes is number && data.fileSizeBytes >= 0 &&
+        data.optimizedSizeBytes is number && data.optimizedSizeBytes >= 0 &&
+        data.pageCount is number && data.pageCount >= 1 && data.pageCount <= 5000 &&
+        data.profileName is string && data.profileName.size() >= 1 && data.profileName.size() <= 100 &&
+        data.errorCount is number && data.errorCount >= 0 &&
+        data.warningCount is number && data.warningCount >= 0 &&
+        data.passCount is number && data.passCount >= 0 &&
+        data.colorSpaces is list && data.colorSpaces.size() >= 1 && data.colorSpaces.size() <= 8 &&
+        data.colorSpaces[0] is string &&
+        data.minDetectedPpi is number && data.minDetectedPpi >= 0 &&
+        data.fontsEmbedded is bool &&
+        data.createdAt is timestamp;
+    }
+
+    // User Workspace Anchor
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidId(userId) && isOwnerPath(userId) &&
+        isValidUserWorkspace(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(userId) && isOwnerPath(userId) &&
+        isValidUserWorkspace(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName']);
+      allow delete: if false;
+
+      // Custom Paper Stocks
+      match /paperStocks/{stockId} {
+        allow get: if isValidId(userId) && isValidId(stockId) && isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(userId) && isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(stockId) && isOwnerPath(userId) &&
+          isValidPaperStock(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidWorkspaceParent(userId);
+        allow update: if isVerifiedUser() && isValidId(userId) && isValidId(stockId) && isOwnerPath(userId) &&
+          isValidPaperStock(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'pressType', 'sheetWidthMm', 'sheetHeightMm',
+            'gripperMm', 'marginMm', 'gsm', 'caliperMm', 'costPerSheet',
+            'currency', 'grainDirection', 'updatedAt'
+          ]) &&
+          hasValidWorkspaceParent(userId);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(stockId) && isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Custom Preflight Profiles
+      match /preflightProfiles/{profileId} {
+        allow get: if isValidId(userId) && isValidId(profileId) && isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(userId) && isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(profileId) && isOwnerPath(userId) &&
+          isValidPreflightProfile(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidWorkspaceParent(userId);
+        allow update: if isVerifiedUser() && isValidId(userId) && isValidId(profileId) && isOwnerPath(userId) &&
+          isValidPreflightProfile(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'standard', 'minImagePpi', 'warnImagePpi',
+            'requiredBleedMm', 'allowRgb', 'allowSpotColors', 'maxInkCoveragePct',
+            'requireFontsEmbedded', 'allowTransparency', 'updatedAt'
+          ]) &&
+          hasValidWorkspaceParent(userId);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(profileId) && isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Saved Production Jobs
+      match /savedJobs/{jobId} {
+        allow get: if isValidId(userId) && isValidId(jobId) && isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(userId) && isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(jobId) && isOwnerPath(userId) &&
+          isValidSavedJob(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidWorkspaceParent(userId);
+        allow update: if isVerifiedUser() && isValidId(userId) && isValidId(jobId) && isOwnerPath(userId) &&
+          isValidSavedJob(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'jobName', 'clientName', 'trimWidthMm', 'trimHeightMm',
+            'quantity', 'pageCount', 'sides', 'stockId', 'stockName',
+            'upsPerSheet', 'netSheets', 'wasteSheets', 'grossSheets',
+            'totalWeightKg', 'totalCost', 'unitCost', 'updatedAt'
+          ]) &&
+          hasValidWorkspaceParent(userId);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(jobId) && isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Preflight Audit History
+      match /preflightReports/{reportId} {
+        allow get: if isValidId(userId) && isValidId(reportId) && isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(userId) && isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(reportId) && isOwnerPath(userId) &&
+          isValidPreflightReport(incoming()) &&
+          incoming().createdAt == request.time &&
+          hasValidWorkspaceParent(userId);
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(reportId) && isOwnerPath(userId) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

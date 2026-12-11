@@ -1,0 +1,287 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Root workspace anchor for a prepress operator without PII.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "displayName", "createdAt"]
+    },
+    "PaperStock": {
+      "title": "PaperStock",
+      "description": "Custom or saved press sheet paper stock specification and pricing.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "pressType": {
+          "type": "string",
+          "enum": ["offset", "digital"]
+        },
+        "sheetWidthMm": { "type": "number" },
+        "sheetHeightMm": { "type": "number" },
+        "gripperMm": { "type": "number" },
+        "marginMm": { "type": "number" },
+        "gsm": { "type": "number" },
+        "caliperMm": { "type": "number" },
+        "costPerSheet": { "type": "number" },
+        "currency": {
+          "type": "string",
+          "enum": ["PHP", "USD", "EUR", "GBP"]
+        },
+        "grainDirection": {
+          "type": "string",
+          "enum": ["long", "short"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "pressType",
+        "sheetWidthMm",
+        "sheetHeightMm",
+        "gripperMm",
+        "marginMm",
+        "gsm",
+        "caliperMm",
+        "costPerSheet",
+        "currency",
+        "grainDirection",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PreflightProfile": {
+      "title": "PreflightProfile",
+      "description": "Automated print preflight threshold profile.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "standard": {
+          "type": "string",
+          "enum": ["PDF/X-1a", "PDF/X-4", "Commercial Offset", "Digital Press"]
+        },
+        "minImagePpi": { "type": "number" },
+        "warnImagePpi": { "type": "number" },
+        "requiredBleedMm": { "type": "number" },
+        "allowRgb": { "type": "boolean" },
+        "allowSpotColors": { "type": "boolean" },
+        "maxInkCoveragePct": { "type": "number" },
+        "requireFontsEmbedded": { "type": "boolean" },
+        "allowTransparency": { "type": "boolean" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "standard",
+        "minImagePpi",
+        "warnImagePpi",
+        "requiredBleedMm",
+        "allowRgb",
+        "allowSpotColors",
+        "maxInkCoveragePct",
+        "requireFontsEmbedded",
+        "allowTransparency",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedJob": {
+      "title": "SavedJob",
+      "description": "Saved prepress production calculation and imposition quote.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "jobName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "clientName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "trimWidthMm": { "type": "number" },
+        "trimHeightMm": { "type": "number" },
+        "quantity": { "type": "number" },
+        "pageCount": { "type": "number" },
+        "sides": {
+          "type": "string",
+          "enum": ["4/0", "4/4"]
+        },
+        "stockId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "stockName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "upsPerSheet": { "type": "number" },
+        "netSheets": { "type": "number" },
+        "wasteSheets": { "type": "number" },
+        "grossSheets": { "type": "number" },
+        "totalWeightKg": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "jobName",
+        "clientName",
+        "trimWidthMm",
+        "trimHeightMm",
+        "quantity",
+        "pageCount",
+        "sides",
+        "stockId",
+        "stockName",
+        "upsPerSheet",
+        "netSheets",
+        "wasteSheets",
+        "grossSheets",
+        "totalWeightKg",
+        "totalCost",
+        "unitCost",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PreflightReport": {
+      "title": "PreflightReport",
+      "description": "Structured summary of a PDF preflight and optimization run.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "fileSizeBytes": { "type": "number" },
+        "optimizedSizeBytes": { "type": "number" },
+        "pageCount": { "type": "number" },
+        "profileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "errorCount": { "type": "number" },
+        "warningCount": { "type": "number" },
+        "passCount": { "type": "number" },
+        "colorSpaces": {
+          "type": "array"
+        },
+        "minDetectedPpi": { "type": "number" },
+        "fontsEmbedded": { "type": "boolean" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "fileName",
+        "fileSizeBytes",
+        "optimizedSizeBytes",
+        "pageCount",
+        "profileName",
+        "errorCount",
+        "warningCount",
+        "passCount",
+        "colorSpaces",
+        "minDetectedPpi",
+        "fontsEmbedded",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Root workspace anchor document for an authenticated user."
+    },
+    "/users/{userId}/paperStocks/{stockId}": {
+      "schema": { "$ref": "#/entities/PaperStock" },
+      "description": "Custom paper stocks saved by the user."
+    },
+    "/users/{userId}/preflightProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/PreflightProfile" },
+      "description": "Custom preflight threshold profiles saved by the user."
+    },
+    "/users/{userId}/savedJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/SavedJob" },
+      "description": "Production quotes and imposition estimates saved by the user."
+    },
+    "/users/{userId}/preflightReports/{reportId}": {
+      "schema": { "$ref": "#/entities/PreflightReport" },
+      "description": "Structured PDF preflight & optimization audit history."
+    }
+  }
+}
