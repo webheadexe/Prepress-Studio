@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -22,10 +26,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install --no-audit --no-fund
-      - run: npm install --no-save --no-audit --no-fund electron electron-builder cross-env
-      - run: node scripts/generate-icons.mjs
-      - run: npx cross-env ELECTRON_BUILD=true vite build && npx electron-builder --config electron-builder.json --win
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+      - name: Install desktop packager
+        run: npm install --no-save --legacy-peer-deps --no-audit --no-fund electron electron-builder
+      - name: Generate desktop icons
+        run: node scripts/generate-icons.mjs
+      - name: Build desktop web bundle
+        env:
+          ELECTRON_BUILD: 'true'
+        run: npx vite build
+      - name: Package Windows Setup (.exe)
+        run: npx electron-builder --config electron-builder.json --win
       - uses: actions/upload-artifact@v4
         with:
           name: ChromaPress-Windows-Installer
@@ -40,10 +52,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install --no-audit --no-fund
-      - run: npm install --no-save --no-audit --no-fund electron electron-builder
-      - run: node scripts/generate-icons.mjs
-      - run: ELECTRON_BUILD=true vite build && npx electron-builder --config electron-builder.json --mac
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+      - name: Install desktop packager
+        run: npm install --no-save --legacy-peer-deps --no-audit --no-fund electron electron-builder
+      - name: Generate desktop icons
+        run: node scripts/generate-icons.mjs
+      - name: Build desktop web bundle
+        env:
+          ELECTRON_BUILD: 'true'
+        run: npx vite build
+      - name: Package macOS Universal (.dmg)
+        run: npx electron-builder --config electron-builder.json --mac
       - uses: actions/upload-artifact@v4
         with:
           name: ChromaPress-macOS-Installer
