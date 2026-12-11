@@ -17,13 +17,9 @@
       {
         "target": "nsis",
         "arch": ["x64", "arm64"]
-      },
-      {
-        "target": "portable",
-        "arch": ["x64"]
       }
     ],
-    "artifactName": "ChromaPress-Prepress-Windows-${version}-${arch}.${ext}"
+    "artifactName": "ChromaPress-Prepress-Windows-${version}-Setup.${ext}"
   },
   "nsis": {
     "oneClick": false,
@@ -39,13 +35,9 @@
       {
         "target": "dmg",
         "arch": ["universal"]
-      },
-      {
-        "target": "zip",
-        "arch": ["universal"]
       }
     ],
-    "artifactName": "ChromaPress-Prepress-macOS-${version}-${arch}.${ext}"
+    "artifactName": "ChromaPress-Prepress-macOS-${version}-Universal.${ext}"
   },
   "dmg": {
     "title": "ChromaPress Prepress"

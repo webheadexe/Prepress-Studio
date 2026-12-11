@@ -32,7 +32,8 @@ export function usePWAInstall() {
 
     const isStandalone =
       window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+      (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
+      window.location.protocol === 'file:';
     setIsInstalled(isStandalone);
 
     const handleBeforeInstallPrompt = (e: Event) => {
